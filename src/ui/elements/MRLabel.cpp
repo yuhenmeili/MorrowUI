@@ -162,6 +162,10 @@ Vector2 MRLabel::getTextExtents() const {
     return Vector2(m_textWidth, m_textHeight);
 }
 
+const std::wstring& MRLabel::getText() const {
+    return m_text;
+}
+
 void MRLabel::update(FrameStateSharedPtr frameState) {
     // 其他 MRLabel 可能在本帧扩容并替换了共享 DynamicFont 的图集。
     // 当前 Mesh 的 UV 和材质纹理都可能对应旧图集，因此需要重建。

@@ -57,7 +57,6 @@ TextureSharedPtr Texture::create(ImageType imageType) {
 Texture::Texture(ImageType imageType) {
     m_textureData = std::make_unique<TextureData>();
     m_textureInfo->imageType = imageType;
-    m_debugObject.setName(m_uniqueID);
 }
 
 Texture::~Texture() {
@@ -178,7 +177,6 @@ Texture& Texture::setOESTextureData(void* textureData, int32_t imageWidth, int32
 
 Texture& Texture::setTextureName(std::string textureName) {
     m_textureInfo->textureName = textureName;
-    m_debugObject.setName(m_textureInfo->textureName);
     return *this;
 }
 

@@ -122,7 +122,7 @@ Application / Samples（公共集成）
   elements（MR* 控件 / 特效 / 媒体）/ layout
   Material(具名 shader) / Texture / atlas / effects(BackdropBlur)
   helpers(Tween, Scene3DAsyncLoader) / scene3d(IBLPrecompute)
-  相机 / 诊断(BatchStatistics, ObjectRegistry)
+  相机 / 诊断(BatchStatistics, SceneDumper)
         │  实现头全部 PRIVATE include，对标准集成不可达
         ▼
 UI
@@ -212,11 +212,12 @@ Application
 - Present 和退出。
 
 Engine 对外面位于 `include/morrow/Engine.h`：`EngineOptions`（窗口、线程模式、
-按需渲染、调试覆盖层、对象快照路径、渲染设备配置 `RenderDeviceOptions`，以及
-启动成本项——默认字体跳过/异步预读、字形图集初始尺寸、背景模糊启动档位）、
-`EngineEvents`（`onFrameBegin`/`onFrameEnd`/`onRawKeyboardInput`/
-`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、字体注册（`addFonts`）、
-背景模糊运行档位、调试覆盖层开关、`writeObjectSnapshot` 等运行时 API；
+按需渲染、调试覆盖层、场景 dump 目录与信号开关、渲染设备配置
+`RenderDeviceOptions`，以及启动成本项——默认字体跳过/异步预读、字形图集
+初始尺寸、背景模糊启动档位）、`EngineEvents`（`onFrameBegin`/`onFrameEnd`/
+`onRawKeyboardInput`/`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、
+字体注册（`addFonts`）、背景模糊运行档位、调试覆盖层开关、场景 dump
+（`writeSceneDump` / `requestSceneDump`）等运行时 API；
 实现成员以前向声明隐藏，Window/Platform 类型不出公共面（单窗口假设）。
 
 主帧循环为：
@@ -980,7 +981,7 @@ Present
 | TweenManager | 补间动画驱动（见 6.6） |
 | StaticAtlasManager | 应用注册的静态图集（见 8.2） |
 | RenderBatchPool / RecyclePool 族 | 批次对象与上传 payload 的有界复用 |
-| ObjectRegistry | 对象注册与快照（诊断，见 13.1） |
+| SceneDumper | 场景 dump：信号 / 公共 API 触发的 Widget 树 JSON 导出（诊断，见 13.1） |
 
 `GlobalObject` 提供渲染线程等全局访问入口。
 
@@ -994,9 +995,19 @@ Present
   （items / batches / draws、SSBO 与标准路径批次、缓存命中、断批原因
   `[L/M/G/O]`、模糊面片与绘制统计），懒创建，经
   `MORROW_ENABLE_DEBUG_OVERLAY` 可整体编译移除。
-- **对象快照**：`ObjectRegistry` 记录运行时对象，`Engine::writeObjectSnapshot`
-  导出 JSON；支持命令文件触发（`EngineOptions::objectSnapshotCommandPath`），
-  经 `MORROW_ENABLE_OBJECT_DIAGNOSTICS` 编译门控。
+- **场景 dump（SceneDumper）**：触发后遍历各窗口 Scene2D Widget 树，把每个
+  Widget 的类型/名称/显隐（自身+继承）/displayLayer/变换（位置、大小、缩放、
+  旋转四元数+欧拉角）/世界位置/AABB/alpha/组件列表（类型+enabled）/控件详情
+  （文本、选中态、进度值等）写成 JSON，文件名带时间戳+帧号落盘。触发通道：
+  外部触发文件（`EngineOptions::sceneDumpTriggerEnabled` 默认开启的主循环轮询，
+  每帧检查 `<sceneDumpDirectory>/trigger` 与 `/trigger-<pid>`，`touch` 即
+  触发、命中即删除，延迟 ≤1 帧；选用文件而非 SIGUSR1 信号——信号处置是
+  进程级的，会覆盖宿主已有 handler 或被宿主反向覆盖，且 QNX 无 SA_RESTART，
+  多实例车机环境稳定性优先）、`Engine::requestSceneDump()`（线程安全，供应用自有 IPC）、
+  `Engine::writeSceneDump(dir)`（主线程直接执行，demo 按钮走此通道）。
+  输出目录经 `EngineOptions::sceneDumpDirectory` 配置，未配置时按平台取默认
+  （QNX: `/var/data/scene_dump`，桌面: 当前目录下 `scene_dump/`）；不设编译门控——关闭时
+  每帧只有一次 bool 判断，一次性遍历不建立常驻场景快照（不变量 2）。
 - **合批统计验收**：`BatchStatistics` 与断批原因枚举（DisplayLayer /
   MaterialState / Geometry / OrderBarrier）是合批回归的验收面；DebugDemo
   演示 `--report-json` / `--frames` / `--request-render` 无头验收。

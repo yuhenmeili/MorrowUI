@@ -1,9 +1,10 @@
 #include "morrow/Engine.h"
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
+
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
 
 #include "morrow/BatchStatistics.h"
 #include "FontManager.h"
@@ -17,30 +18,12 @@
 #include "MainThreadDispatcher.h"
 #include "FPSController.h"
 #include "ui/effects/BackdropBlurManager.h"
+#include "debug/SceneDumper.h"
 #if MORROW_ENABLE_DEBUG_OVERLAY
 #include "debug/DebugPlane.h"
 #endif
 #include "morrow/helpers/Tween.h"
-#include "morrow/debug/ObjectRegistry.h"
 #include "renderer/device/RenderDeviceProxy.h"
-
-namespace {
-std::filesystem::path makeFrameTaggedSnapshotPath(const std::string& requestedPath,
-                                                  uint64_t frame) {
-    const std::filesystem::path outputPath(requestedPath);
-    const auto parentPath = outputPath.parent_path();
-    const auto stem = outputPath.stem().string();
-    const auto extension = outputPath.extension().string();
-    const auto frameTaggedStem = stem + "-frame-" + std::to_string(frame);
-
-    auto candidate = parentPath / (frameTaggedStem + extension);
-    std::error_code error;
-    for (uint32_t sequence = 1; std::filesystem::exists(candidate, error) && !error; ++sequence) {
-        candidate = parentPath / (frameTaggedStem + "-" + std::to_string(sequence) + extension);
-    }
-    return candidate;
-}
-}
 
 namespace morrow {
 Engine::Engine(const EngineOptions& options) {
@@ -53,8 +36,24 @@ Engine::Engine(const EngineOptions& options) {
           windowInfo.samples);
     m_requestRenderEnabled = options.enableRequestRender;
     m_maxFrames = options.maxFrames;
-    m_objectSnapshotPath = options.objectSnapshotPath;
-    m_objectSnapshotCommandPath = options.objectSnapshotCommandPath;
+    m_sceneDumpDirectory = options.sceneDumpDirectory;
+    m_sceneDumpTriggerEnabled = options.sceneDumpTriggerEnabled;
+    // 场景 dump 目录：未显式配置时按平台取默认（参照 shaderBinaryCacheDir
+    // 的先例），保证按钮 / 信号 / requestSceneDump 开箱即用。
+    if (m_sceneDumpDirectory.empty()) {
+#ifdef QNX
+        m_sceneDumpDirectory = "/var/data/scene_dump";
+#else
+        m_sceneDumpDirectory = "scene_dump";
+#endif
+        LOG_I("scene dump directory (default): {}", m_sceneDumpDirectory);
+    }
+    if (m_sceneDumpTriggerEnabled) {
+        // 现场操作提示：广播文件 dump 所有启用进程，pid 文件只 dump 本进程
+        LOG_I("scene dump trigger polling enabled: touch {}/trigger (broadcast) "
+              "or {}/trigger-{} (this process) to dump",
+              m_sceneDumpDirectory, m_sceneDumpDirectory, sceneDump::processId());
+    }
 
     // 字体配置须在平台初始化（ensureRenderCapabilities → FontManager::initialize）前生效。
     auto& fontManager = *GlobalObject::getInstance().getFontManager();
@@ -279,6 +278,17 @@ void Engine::render() {
             break;
         }
 
+        // ── requestSceneDump / 触发文件的场景 dump ──
+        // 置于按需渲染空闲 gate 之前，空闲帧也响应；主线程空闲等待超时
+        // 1/60s，触发后延迟上限约一帧。dump 在主线程一次性执行。
+        const bool sceneDumpRequested =
+            sceneDump::consumeRequest()
+            || (m_sceneDumpTriggerEnabled
+                && sceneDump::consumeTriggerFile(m_sceneDumpDirectory));
+        if (!m_sceneDumpDirectory.empty() && sceneDumpRequested) {
+            writeSceneDump(m_sceneDumpDirectory);
+        }
+
         if (m_requestRenderEnabled &&
             renderingThread &&
             !renderingThread->consumeRenderRequest()) {
@@ -312,10 +322,8 @@ void Engine::render() {
         if (mirrorActive) {
             m_platform->endContentPass(m_frameState);
         }
-
         // ── 阶段 4: 帧后处理 ──
         m_frameState->frameNumber++;
-        ObjectRegistry::getInstance().setCurrentFrame(m_frameState->frameNumber);
         heartbeat();
 #if MORROW_ENABLE_DEBUG_OVERLAY
         if (m_debugPlane) {
@@ -332,79 +340,31 @@ void Engine::render() {
         }
     }
 
-    if (!m_objectSnapshotPath.empty()) {
-        writeObjectSnapshot(m_objectSnapshotPath);
-    }
     m_mainThreadDispatcher->shutdown();
     m_platform->terminate();
 }
 
-bool Engine::writeObjectSnapshot(const std::string& path) const {
-    const auto root = m_platform && m_platform->getWindow() ? m_platform->getWindow()->scene2D() : nullptr;
-    if (!root || path.empty()) return false;
-    root->refreshDebugObjectTree();
-    const uint64_t frame = m_frameState ? m_frameState->frameNumber : 0;
-    const auto outputPath = makeFrameTaggedSnapshotPath(path, frame);
-    if (ObjectRegistry::getInstance().writeSnapshot(outputPath.string(), frame, root->getDebugObjectId())) {
-        LOG_I("Object snapshot written: {}", outputPath.string());
-        return true;
+bool Engine::writeSceneDump(const std::string& directory) const {
+    const std::string& targetDirectory = directory.empty() ? m_sceneDumpDirectory : directory;
+    if (!m_platform || targetDirectory.empty()) {
+        return false;
     }
-    LOG_E("Failed to write object snapshot: {}", outputPath.string());
-    return false;
+    std::vector<std::shared_ptr<Window>> windows;
+    windows.reserve(static_cast<size_t>(windowCount()));
+    for (int32_t index = 0; index < windowCount(); ++index) {
+        if (auto window = getWindowAt(index)) {
+            windows.push_back(std::move(window));
+        }
+    }
+    if (windows.empty()) {
+        return false;
+    }
+    const uint64_t frame = m_frameState ? m_frameState->frameNumber : 0;
+    return sceneDump::writeSceneDump(windows, frame, targetDirectory);
 }
 
-void Engine::processObjectSnapshotCommand() {
-    if (m_objectSnapshotCommandPath.empty()) return;
-
-    std::ifstream input(m_objectSnapshotCommandPath);
-    if (!input.is_open()) return;
-
-    std::string command;
-    std::getline(input, command);
-    input.close();
-    if (command.size() >= 3 &&
-        static_cast<unsigned char>(command[0]) == 0xEF &&
-        static_cast<unsigned char>(command[1]) == 0xBB &&
-        static_cast<unsigned char>(command[2]) == 0xBF) {
-        command.erase(0, 3);
-    }
-    const auto first = command.find_first_not_of(" \t\r\n");
-    const auto last = command.find_last_not_of(" \t\r\n");
-    command = first == std::string::npos
-                  ? std::string{}
-                  : command.substr(first, last - first + 1);
-
-    // Consume each command at most once. Writers should publish atomically
-    // (temporary file + rename) if they can race with the heartbeat.
-    std::error_code error;
-    std::filesystem::remove(m_objectSnapshotCommandPath, error);
-
-    constexpr const char* prefix = "snapshot";
-    if (command.compare(0, std::char_traits<char>::length(prefix), prefix) != 0) {
-        LOG_W("Unknown object snapshot command: {}", command);
-        return;
-    }
-
-    std::string path;
-    const auto pathPosition = command.find("path=");
-    if (pathPosition != std::string::npos) {
-        path = command.substr(pathPosition + 5);
-    } else {
-        std::istringstream stream(command);
-        std::string ignored;
-        stream >> ignored >> path;
-    }
-    const auto pathFirst = path.find_first_not_of(" \t\r\n");
-    const auto pathLast = path.find_last_not_of(" \t\r\n");
-    path = pathFirst == std::string::npos
-               ? std::string{}
-               : path.substr(pathFirst, pathLast - pathFirst + 1);
-
-    if (path.empty()) {
-        LOG_W("Object snapshot command requires a path");
-        return;
-    }
-    writeObjectSnapshot(path);
+void Engine::requestSceneDump() {
+    sceneDump::requestDump();
 }
 
 void Engine::processDebugShortcuts() {
@@ -461,7 +421,6 @@ void Engine::heartbeat() {
         }
         m_lastHeartbeatFrameNumber = m_frameState->frameNumber;
         m_frameState->fps = fps;
-        processObjectSnapshotCommand();
         // LOG_I("Render FPS : {}", fps);
     } else if (deltaTime < 0) {
         m_lastHeartbeatTime = m_monotonicTime;

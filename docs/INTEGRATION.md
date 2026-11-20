@@ -32,7 +32,6 @@ target_link_libraries(your_app PRIVATE morrow)
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
 | `MORROW_ENABLE_BASISU` | ON | Basis/KTX2 纹理转码支持；纯 png/jpg 资产可关闭以缩小二进制 |
-| `MORROW_ENABLE_OBJECT_DIAGNOSTICS` | Debug ON / Release OFF | 对象注册快照（`Engine::writeObjectSnapshot`） |
 | `MORROW_ENABLE_DEBUG_OVERLAY` | Debug ON / Release OFF | 运行时 FPS/批统计覆盖层（F3 切换） |
 
 ## 2. 最小接口说明（公共面）
@@ -47,7 +46,7 @@ target_link_libraries(your_app PRIVATE morrow)
 | 资源 | `Texture.h`、`Material.h`、`DriverEnums.h`、`ResourceHandle.h`、`StaticAtlasManager.h`、`atlas/TextureAtlas.h` | 纹理加载/内存构造/更新、材质参数、自研枚举与 Hw 句柄 |
 | 相机与 3D | `Camera.h`、`PerspectiveCamera.h`、`OrthographicCamera.h`、`OrbitCamera.h`、`elements/MR3DSceneView.h`、`helpers/Scene3DAsyncLoader.h`、`scene3d/{FrameState,IBLPrecompute}.h`、`GLTFTypes.h` | 3D 场景视图、异步加载、IBL 预计算、GLTF 公共数据模型 |
 | 文本 | `elements/{MRLabel,MRRichTextLabel,MRTextEdit,MRLineEdit}.h` | 文字面 = 控件 + 字体名参数；字体加载管理为引擎内部能力 |
-| 诊断（Tier B） | `debug/ObjectRegistry.h`、`BatchStatistics.h` | 对象快照与批统计，随 `MORROW_ENABLE_OBJECT_DIAGNOSTICS` 编译 |
+| 诊断（Tier B） | `BatchStatistics.h` | 批统计；运行期场景 dump 经 `Engine::writeSceneDump` / `requestSceneDump`（`EngineOptions::sceneDumpDirectory` / `sceneDumpTriggerEnabled` 默认开启，QNX 现场免重启 touch 触发文件，不占用信号） |
 | 工具 | `utils/{Log,GlobalTools}.h` | 日志与全局工具（随 `morrow_utils` 交付） |
 
 **承诺边界**：上表入口（= 冻结白名单）是受演进策略保护的承诺面。`include/morrow/`

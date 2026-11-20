@@ -17,7 +17,6 @@
 #include "morrow/GlobalDefine.h"
 #include "morrow/ResourceHandle.h"
 #include "morrow/core/Observable.h"
-#include "morrow/debug/ObjectRegistry.h"
 
 namespace morrow {
 struct TextureData;
@@ -149,7 +148,6 @@ protected:
     std::unique_ptr<TextureData> m_textureData;
 
 private:
-    DebugObjectHandle m_debugObject{DebugObjectCategory::Texture, "Texture"};
     std::string m_uniqueID = Math::generate_uuid();
     uint64_t m_revision = 1;
     Observable<> m_onLoaded;

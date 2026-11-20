@@ -3,18 +3,16 @@ add_subdirectory(math)
 
 set(MORROW_LIB_NAME "morrow")
 
-# 诊断/调试设施默认跟随构建类型：Release 系构建默认裁掉（对象注册的
-# 锁+分配开销、DebugPlane 的启动布局成本与体积），Debug 保持默认开启。
-# 可用 -DMORROW_ENABLE_OBJECT_DIAGNOSTICS=ON 等显式覆盖。
+# 调试设施默认跟随构建类型：Release 系构建默认裁掉（DebugPlane 的启动
+# 布局成本与体积），Debug 保持默认开启。可用 -DMORROW_ENABLE_DEBUG_OVERLAY=ON
+# 显式覆盖。场景 dump（SceneDumper）不设编译开关：关闭时每帧只有一次
+# bool 判断，运行期经 EngineOptions 按需启用。
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
-    set(MORROW_DIAGNOSTICS_DEFAULT OFF)
     set(MORROW_DEBUG_OVERLAY_DEFAULT OFF)
 else()
-    set(MORROW_DIAGNOSTICS_DEFAULT ON)
     set(MORROW_DEBUG_OVERLAY_DEFAULT ON)
 endif()
 
-option(MORROW_ENABLE_OBJECT_DIAGNOSTICS "Enable lightweight ObjectRegistry snapshots" ${MORROW_DIAGNOSTICS_DEFAULT})
 option(MORROW_ENABLE_DEBUG_OVERLAY "Compile the runtime FPS/batch debug overlay" ${MORROW_DEBUG_OVERLAY_DEFAULT})
 option(MORROW_ENABLE_BASISU "Compile the Basis/KTX2 transcoder (.basis/.ktx2 texture support)" ON)
 
@@ -116,7 +114,7 @@ if(MORROW_PLATFORM STREQUAL "QNX")
     file(GLOB_RECURSE EGL_SOURCES "platform/egl/*.cpp")
     list(APPEND PLATFORM_SRC ${EGL_SOURCES})
     # QNX 7.1 的 libc++ 把 std::filesystem 拆到独立的 libc++fs 库，
-    # 用到 std::filesystem 的翻译单元（ObjectRegistry/ShaderBinaryCache 等）链接时缺符号。
+    # 用到 std::filesystem 的翻译单元（SceneDumper/ShaderBinaryCache 等）链接时缺符号。
     list(APPEND PLATFORM_LIBS screen EGL GLESv2 m c++fs)
 
     list(APPEND MORROW_PRIVATE_PLATFORM_DEFINES OPENGL_EGL QNX)
@@ -252,11 +250,6 @@ if(MORROW_ENABLE_BASISU)
         PRIVATE BASISD_SUPPORT_KTX2=${BASISD_SUPPORT_KTX2})
 else()
     target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_BASISU=0)
-endif()
-if(MORROW_ENABLE_OBJECT_DIAGNOSTICS)
-    target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_OBJECT_DIAGNOSTICS=1)
-else()
-    target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_OBJECT_DIAGNOSTICS=0)
 endif()
 if(MORROW_ENABLE_DEBUG_OVERLAY)
     target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_DEBUG_OVERLAY=1)

@@ -18,7 +18,6 @@
 
 #include "FontGlyph.h"
 #include "FontTexture.h"
-#include "morrow/debug/ObjectRegistry.h"
 
 namespace morrow {
 
@@ -115,7 +114,6 @@ private:
     std::vector<PendingUpload> m_pendingUploads;
 
 private:
-    DebugObjectHandle m_debugObject{DebugObjectCategory::Font, "DynamicFont"};
     stbtt_fontinfo m_fontInfo;
     std::vector<unsigned char> m_fontData;
     // 纹理图集管理

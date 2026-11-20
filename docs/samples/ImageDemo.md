@@ -2,7 +2,7 @@
 
 - 对应源码：`samples/ImageDemo.cpp`
 - 编译目标：`ImageDemo`
-- 拆分说明：批渲染统计验收 / 帧数限制 / 对象快照等调试能力已拆分至 [DebugDemo.md](DebugDemo.md)
+- 拆分说明：批渲染统计验收 / 帧数限制 / 场景 dump 等调试能力已拆分至 [DebugDemo.md](DebugDemo.md)
 
 ## Demo 用途
 

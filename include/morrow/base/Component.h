@@ -4,7 +4,6 @@
 #include <memory>
 #include <string>
 #include "morrow/scene3d/FrameState.h"
-#include "morrow/debug/ObjectRegistry.h"
 
 namespace morrow {
 class Widget;
@@ -58,9 +57,11 @@ public:
 
     void setGameObject(Widget* gameObject);
 
-    DebugObjectId getDebugObjectId() const;
+    /// 组件类型名（addComponent<T> 时由 ComponentManager 写入），供运行期
+    /// 诊断 / 场景 dump 读取；与诊断编译开关无关，Release 同样有值。
+    void setComponentTypeName(const std::string& typeName);
 
-    void setDebugTypeName(const std::string& typeName);
+    const std::string& getComponentTypeName() const;
 
     template <typename T>
     std::shared_ptr<T> getComponent();
@@ -73,7 +74,7 @@ protected:
 
 private:
     Widget* m_gameObject = nullptr;
-    DebugObjectHandle m_debugObject{DebugObjectCategory::Component, "Component"};
+    std::string m_componentTypeName;
 };
 
 using ComponentSharedPtr = std::shared_ptr<Component>;

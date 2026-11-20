@@ -77,6 +77,9 @@ public:
     /// 获取当前文本布局占用的宽度和高度。
     Vector2 getTextExtents() const;
 
+    /// 获取当前显示文本。
+    const std::wstring& getText() const;
+
     /// 每帧按需更新文本布局、对齐和字形网格。
     void update(FrameStateSharedPtr frameState) override;
 

@@ -33,6 +33,10 @@ bool Widget::getVisible() const {
     return true;
 }
 
+bool Widget::getSelfVisible() const {
+    return m_visible;
+}
+
 void Widget::update(FrameStateSharedPtr frameState) {
     m_componentManager->updateComponents(frameState);
     for (auto& child : m_children) {
@@ -57,7 +61,6 @@ const std::string& Widget::getUuid() const {
 
 void Widget::setWidgetName(std::string widgetName) {
     m_widgetName = std::move(widgetName);
-    m_debugObject.setName(m_widgetName);
 }
 
 void Widget::onFocusChanged(bool /*focused*/) {
@@ -67,30 +70,17 @@ const std::string& Widget::getWidgetName() const {
     return m_widgetName;
 }
 
-DebugObjectId Widget::getDebugObjectId() const {
-    return m_debugObject.id();
+const std::string& Widget::getWidgetType() const {
+    return m_widgetType;
 }
 
 void Widget::setWidgetType(std::string widgetType) {
     m_widgetType = std::move(widgetType);
-    m_debugObject.setTypeName(m_widgetType);
-}
-
-void Widget::refreshDebugObjectTree(DebugObjectId parentId) {
-    m_debugObject.setTypeName(m_widgetType);
-    m_debugObject.setName(m_widgetName);
-    m_debugObject.setParentId(parentId);
-    const auto selfId = getDebugObjectId();
-    for (const auto& child : m_children) {
-        if (child)
-            child->refreshDebugObjectTree(selfId);
-    }
 }
 
 void Widget::addChild(std::shared_ptr<Widget> widget) {
     widget->removeFromStage();
     widget->m_parent = shared_from_this();
-    widget->m_debugObject.setParentId(getDebugObjectId());
     m_children.emplace_back(widget);
     std::stable_sort(m_children.begin(), m_children.end(), sortChildren);
     // 层级跟随（挂载）：非零层父节点收编仍处于默认层的子节点，覆盖
@@ -106,7 +96,6 @@ bool Widget::removeChild(std::shared_ptr<Widget> widget) {
         auto iter = std::find(m_children.begin(), m_children.end(), widget);
         if (iter != m_children.end()) {
             widget->m_parent = nullptr;
-            widget->m_debugObject.setParentId(0);
             m_children.erase(iter);
             requestRender("removeChild");
             return true;

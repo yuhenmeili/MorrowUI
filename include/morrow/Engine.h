@@ -31,8 +31,21 @@ struct EngineOptions {
     int32_t samples = 1;
     uint32_t maxFrames = 0; // 0 = run until the platform window closes
     bool debugOverlayVisible = false;
-    std::string objectSnapshotPath;
-    std::string objectSnapshotCommandPath;
+    /// 场景 dump（诊断）输出目录：触发 dump 时在此目录生成
+    /// scene-dump-<时间戳>-frame-<帧号>.json。为空时按平台取默认
+    /// （QNX: "/var/data/scene_dump"，桌面: 当前目录下 "scene_dump/"），
+    /// 保证按钮 / 信号 / requestSceneDump 开箱即用。
+    std::string sceneDumpDirectory;
+    /// 是否轮询触发文件以触发场景 dump（QNX 现场诊断，替代信号通道：
+    /// 信号处置是进程级的，开信号会覆盖宿主已有 handler 或被宿主反向
+    /// 覆盖，且 QNX 无 SA_RESTART；触发文件无所有权冲突、无 EINTR 风险、
+    /// 可按 pid 寻址）。开启后主循环每帧检查 <sceneDumpDirectory>/trigger
+    /// （广播：该目录下所有启用的进程都响应）与 <sceneDumpDirectory>/
+    /// trigger-<pid>（寻址：仅本进程），命中即删除并在下一帧 dump。
+    /// 每帧开销 2 次 stat 量级，可忽略。默认开启：台架/车机复现问题时
+    /// 无需重启进程，连接设备 touch 触发文件即可抓取现场（启动日志打印
+    /// 本进程 pid 触发文件路径）。Windows 亦生效（_getpid）。
+    bool sceneDumpTriggerEnabled = true;
     WindowInfo windowInfo = {};
     /// 多屏配置：第二块屏起的窗口（displayId 须与主窗口不同）。仅 QNX/EGL
     /// 平台生效；其他平台忽略并打日志。
@@ -124,7 +137,15 @@ public:
 
     void render();
 
-    bool writeObjectSnapshot(const std::string& path) const;
+    /// 场景 dump（诊断）：遍历所有窗口 Scene2D 树，把每个 Widget 的类型/
+    /// 名称/显隐/变换/组件列表/控件详情写成 JSON 到 directory（为空用
+    /// EngineOptions::sceneDumpDirectory）。仅主线程调用；返回输出路径
+    /// 写盘是否成功。也可由 QNX 信号 / requestSceneDump 触发。
+    bool writeSceneDump(const std::string& directory = {}) const;
+
+    /// 线程安全的场景 dump 请求：仅置原子标志，主循环下一帧在主线程执行
+    /// dump（供任意线程 / 应用自有 IPC 通道触发）。
+    void requestSceneDump();
 
 private:
     /// 按窗口序号取/建门面（两个公共 getWindow 重载共用）
@@ -147,8 +168,8 @@ private:
     std::shared_ptr<FPSController> m_fpsController;
     bool m_requestRenderEnabled = false;
     uint32_t m_maxFrames = 0;
-    std::string m_objectSnapshotPath;
-    std::string m_objectSnapshotCommandPath;
+    std::string m_sceneDumpDirectory;
+    bool m_sceneDumpTriggerEnabled = false;
 
     std::shared_ptr<Platform> m_platform;
     std::shared_ptr<DebugPlane> m_debugPlane;
@@ -166,8 +187,6 @@ private:
     void callAfterRenderFunctions();
 
     void heartbeat();
-
-    void processObjectSnapshotCommand();
 
     void processDebugShortcuts();
 

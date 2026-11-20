@@ -14,8 +14,22 @@
 | 帧数限制 | `--frames N` | 渲染 N 帧后退出，适合自动化 / 截图测试 |
 | 按需渲染 | `--request-render` | 无脏事件不重绘，验证 request-render 路径 |
 | 调试 overlay | `--overlay` 或运行中按 **F3** | 屏幕上显示 FPS / 批次 / draw call |
-| 对象快照 | `--object-snapshot PATH` | 退出时写出对象注册表快照（自动追加 `-frame-N` 后缀） |
-| 快照命令文件 | `--object-snapshot-command PATH` | 外部工具写 `snapshot path=<file>` 触发运行期快照（命令文件消费后即删除） |
+| 场景 dump | `--scene-dump-dir PATH` + 触发 | Widget 树全量 JSON（类型/显隐/变换/组件列表/控件详情），文件名带时间戳+帧号 |
+
+### 场景 dump 触发方式
+
+- **Dump 按钮**（Windows 主要方式）：非 `--report-json` 模式下场景左上角有
+  Dump 按钮，点击即调 `Engine::writeSceneDump()`；
+- **触发文件**（QNX 主要方式）：轮询**默认开启**（`EngineOptions::
+  sceneDumpTriggerEnabled`），外部 `touch <dump目录>/trigger-<pid>`（寻址
+  单进程，pid 见启动日志）或 `touch <dump目录>/trigger`（广播：该目录下
+  所有启用的进程都响应）触发，延迟 ≤1 帧——台架/车机复现问题时无需重启
+  进程即可抓取现场；相比信号通道不占用 SIGUSR1、无宿主 handler 冲突与
+  EINTR 风险，多实例场景稳定；
+- **headless 自动触发**：`--scene-dump-frame N` 在第 N 帧末自动 dump 一次，
+  配 `--frames` 做无头验证；
+- 也可在应用代码里直接调 `Engine::writeSceneDump(dir)` /
+  `Engine::requestSceneDump()`（线程安全，主循环下一帧执行）。
 
 ## 启动参数
 
@@ -25,8 +39,8 @@ DebugDemo [options]
   --frames N                       stop after N frames
   --request-render                 on-demand rendering mode
   --overlay                        start with the debug overlay visible (F3 toggles)
-  --object-snapshot PATH           write object registry snapshot on exit
-  --object-snapshot-command PATH   heartbeat command file triggering runtime snapshots
+  --scene-dump-dir PATH            scene dump JSON output directory
+  --scene-dump-frame N             write a scene dump after frame N (headless verification)
 ```
 
 ## 运行方式
@@ -37,46 +51,62 @@ cmake --build build --target DebugDemo --parallel 8
 # 最常用：跑 5 帧输出统计并验收
 ./build/DebugDemo.exe --frames 5 --report-json
 
-# 打开调试 overlay + 退出时导出对象快照
-./build/DebugDemo.exe --overlay --object-snapshot snapshot.json
+# 打开调试 overlay + 点击 Dump 按钮导出场景 JSON
+./build/DebugDemo.exe --overlay --scene-dump-dir ./out
+
+# headless：第 3 帧末自动 dump，跑满 5 帧退出
+./build/DebugDemo.exe --frames 5 --scene-dump-dir ./out --scene-dump-frame 3
 ```
 
 ## 验收基准
 
 场景刻意保持简单且确定：**10 张共享同一纹理的 `MRImage` + 1 个带阴影的 `MRColor`
-+ 1 个带阴影的 `MRImage`**。桌面 GL（SSBO 可用）下的预期统计：
++ 1 个带阴影的 `MRImage`**。桌面 GL（SSBO 可用）下的预期统计（`--report-json`
+模式不创建 Dump 按钮，保持基准场景不变）：
 
 ```json
-{"renderItems":12,"batches":4,"ssboBatches":1,"standardBatches":3,"batchDrawCalls":5,"drawCalls":5,"cacheHits":1,"cacheMisses":0,"ssboSupported":true}
+{"renderItems":14,"batches":5,"ssboBatches":1,"standardBatches":4,"batchDrawCalls":5,"drawCalls":5,"cacheHits":1,"cacheMisses":0,"ssboSupported":true}
 ```
 
 - 10 张图片同纹理同材质 → 合并为 **1 个 SSBO 批次**（`ssboBatches=1`）；
-- 色块材质与两个阴影材质各自成批（`standardBatches=3`）；
+- 色块材质与阴影材质各自成批（`standardBatches=4`）；
 - `--report-json` 对以上数字做硬断言，任何合批回归（材质哈希、SSBO 布局、
   批次拆分逻辑的改动）都会使命令以返回码 2 失败。
 
 ## 示例做了什么
 
 1. 解析调试参数并填入 `EngineOptions`（`maxFrames` / `enableRequestRender` /
-   `debugOverlayVisible` / `objectSnapshotPath` / `objectSnapshotCommandPath`）。
-2. 搭建验收基准场景（见上）。
-3. 启动时打印操作提示（F3 切 overlay、命令文件格式等）。
-4. `engine->render()` 主循环；`--report-json` 时输出统计 JSON 并执行断言。
+   `debugOverlayVisible` / `sceneDumpDirectory`；触发文件轮询沿用引擎默认
+   开启，无需参数）。
+2. 搭建验收基准场景（见上）；非验收模式另加一个 Dump 按钮
+   （`onClicked` → `Engine::writeSceneDump()`）。
+3. `--scene-dump-frame N` 时连接 `EngineEvents::onFrameEnd` 计帧触发 dump。
+4. 启动时打印操作提示（F3 切 overlay、dump 触发方式等）。
+5. `engine->render()` 主循环；`--report-json` 时输出统计 JSON 并执行断言。
 
 ## 相关组件
 
 ### `EngineOptions` 调试字段
 - `maxFrames`：0 表示一直运行到窗口关闭；配合 `--report-json` 会自动取 5。
 - `enableRequestRender`：按需渲染开关。
-- `objectSnapshotPath`：退出时经 `Engine::writeObjectSnapshot` 写出
-  `ObjectRegistry` 快照（JSON，带帧号）。
-- `objectSnapshotCommandPath`：心跳命令文件，内容 `snapshot path=<file>` 或
-  `snapshot <file>`，消费一次即删除；供外部分析工具在运行期取快照。
+- `sceneDumpDirectory`：场景 dump 输出目录；触发 dump 时生成
+  `scene-dump-<时间戳>-frame-<帧号>.json`（重名自动追加序号）。未配置时
+  按平台取默认（QNX: `/var/data/scene_dump`，桌面: 当前目录下 `scene_dump/`）。
+- `sceneDumpTriggerEnabled`：触发文件轮询，**默认开启**（主循环每帧检查
+  `<sceneDumpDirectory>/trigger` 与 `/trigger-<pid>`，命中即删除并 dump；
+  每帧开销 2 次 stat 量级；Windows 亦生效）。置 false 可关闭。
+
+### 场景 dump（`src/debug/SceneDumper`）
+- 每个 Widget 输出：uuid / 类型 / 名称 / `visible`（继承可见）/ `visibleSelf`
+  （自身显隐）/ displayLayer / alpha / 变换（position、size、scale、旋转四元数
+  + 欧拉角、pivot、anchor）/ 世界位置 / world+screen AABB / 组件列表（类型 +
+  enabled）/ 控件详情（`MRLabel` 等的文本、`MRSelectableButton` 选中态、
+  `MRSlider`/`MRScrollBar`/`MRSpinBox` 值、`MRProgressBar` 进度）。
+- 只读遍历 + 一次性写盘，主线程执行；无编译开关，关闭时每帧只有一次 bool 判断。
 
 ### 调试 overlay
 - 运行中按 **F3**（或 `--overlay` 起始可见）切换，显示 FPS / 批次数 /
-  draw call 等实时统计；构建开关 `MORROW_ENABLE_OBJECT_DIAGNOSTICS` /
-  `MORROW_ENABLE_DEBUG_OVERLAY`。
+  draw call 等实时统计；构建开关 `MORROW_ENABLE_DEBUG_OVERLAY`。
 
 ### `batchStatistics`
 - `FrameState::batchStatistics` 提供 renderItems / batches / ssboBatches /

@@ -6,9 +6,45 @@
 #include <typeindex>
 #include <memory>
 #include <algorithm>
+#include <string>
+#include <string_view>
+#include <typeinfo>
 #include "morrow/base/Component.h"
 
 namespace morrow {
+
+/// 从编译器函数签名剥出 T 的类型名（去 morrow:: 前缀），addComponent 时
+/// 写入组件，供运行期诊断 / 场景 dump 读取。
+template <typename T>
+std::string debugTypeName() {
+#if defined(_MSC_VER)
+    std::string_view signature = __FUNCSIG__;
+    const std::string_view prefix = "debugTypeName<";
+    const size_t begin = signature.find(prefix);
+    if (begin == std::string_view::npos) return typeid(T).name();
+    const size_t typeBegin = begin + prefix.size();
+    const size_t end = signature.find(">(void)", typeBegin);
+    if (end == std::string_view::npos) return typeid(T).name();
+    return std::string(signature.substr(typeBegin, end - typeBegin));
+#elif defined(__clang__) || defined(__GNUC__)
+    std::string_view signature = __PRETTY_FUNCTION__;
+    const std::string_view prefix = "T = ";
+    const size_t begin = signature.find(prefix);
+    if (begin == std::string_view::npos) return typeid(T).name();
+    const size_t typeBegin = begin + prefix.size();
+    size_t end = signature.find(';', typeBegin);
+    if (end == std::string_view::npos) end = signature.find(']', typeBegin);
+    if (end == std::string_view::npos) return typeid(T).name();
+    std::string name(signature.substr(typeBegin, end - typeBegin));
+    const std::string namespacePrefix = "morrow::";
+    if (name.compare(0, namespacePrefix.size(), namespacePrefix) == 0) {
+        name.erase(0, namespacePrefix.size());
+    }
+    return name;
+#else
+    return typeid(T).name();
+#endif
+}
 
 class ComponentManager {
 public:
@@ -21,7 +57,7 @@ public:
         static_assert(std::is_base_of<Component, T>::value, "T must derive from Component");
 
         auto component = std::make_shared<T>(std::forward<Args>(args)...);
-        component->setDebugTypeName(debugTypeName<T>());
+        component->setComponentTypeName(debugTypeName<T>());
         auto typeId = std::type_index(typeid(T));
 
         // 添加到组件列表
@@ -106,6 +142,11 @@ public:
             }
         }
         return false;
+    }
+
+    /// 全量组件（按添加/更新顺序），供运行期诊断 / 场景 dump 枚举。
+    const std::vector<ComponentSharedPtr>& getAllComponents() const {
+        return m_updateOrder;
     }
 
 private:

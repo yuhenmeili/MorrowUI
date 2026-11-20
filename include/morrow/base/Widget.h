@@ -10,7 +10,6 @@
 #include "morrow/scene3d/FrameState.h"
 #include "MathUtils.h"
 #include "Rect.h"
-#include "morrow/debug/ObjectRegistry.h"
 
 namespace morrow {
 class Interaction;
@@ -38,14 +37,15 @@ public:
 
     bool getVisible() const;
 
+    /// 自身可见性（不含父链继承；继承可见性用 getVisible()）。
+    bool getSelfVisible() const;
+
     const std::string& getUuid() const;
 
     const std::string& getWidgetName() const;
 
-    DebugObjectId getDebugObjectId() const;
-
-    /// Snapshot 前同步类型、名称和树关系；仅用于调试，不改变对象所有权。
-    void refreshDebugObjectTree(DebugObjectId parentId = 0);
+    /// 控件类型名（各控件构造时经 setWidgetType 写入，如 "MRButton"）。
+    const std::string& getWidgetType() const;
 
     int32_t getDisplayLayer() const;
 
@@ -137,7 +137,6 @@ private:
     /// 兄弟的绘制顺序），由 setDisplayLayer 在传播结束后统一排一次。
     void propagateDisplayLayer(int32_t previousLayer, int32_t newLayer);
 
-    DebugObjectHandle m_debugObject{DebugObjectCategory::Widget, "MRWidget"};
     std::string m_uniqueID = Math::generate_uuid();
 };
 }  // namespace morrow
