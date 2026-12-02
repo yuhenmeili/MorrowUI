@@ -24,10 +24,10 @@
 #include <sstream>
 #include <typeinfo>
 
+#include <sys/stat.h> // stat / _stat / S_ISREG（Windows 与 POSIX 分支都需要）
 #if defined(_WIN32)
 #include <process.h> // _getpid
 #else
-#include <sys/stat.h> // stat
 #include <unistd.h>   // getpid / unlink
 #endif
 

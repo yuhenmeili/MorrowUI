@@ -81,13 +81,17 @@ void Widget::setWidgetType(std::string widgetType) {
 void Widget::addChild(std::shared_ptr<Widget> widget) {
     widget->removeFromStage();
     widget->m_parent = shared_from_this();
-    m_children.emplace_back(widget);
-    std::stable_sort(m_children.begin(), m_children.end(), sortChildren);
     // 层级跟随（挂载）：非零层父节点收编仍处于默认层的子节点，覆盖
-    // "先设置父层、后挂载子控件"的顺序；显式分层的子节点不受影响
+    // "先设置父层、后挂载子控件"的顺序；显式分层的子节点不受影响。
+    // 必须先于入列排序：若先排序，新子节点以旧层 0 参与排序会排到已跟随
+    // 父层的兄弟之前，随后提升到父层时同层 stable_sort 保序，错误顺序被
+    // 固化——每挂一个子节点就插到最前，兄弟整体逆序（弹窗背景盖住内容、
+    // 遮罩压住面板且先被命中）。
     if (m_displayLayer != 0 && widget->m_displayLayer == 0) {
         widget->setDisplayLayer(m_displayLayer);
     }
+    m_children.emplace_back(widget);
+    std::stable_sort(m_children.begin(), m_children.end(), sortChildren);
     requestRender("addChild");
 }
 
