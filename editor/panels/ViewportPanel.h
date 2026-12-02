@@ -32,10 +32,10 @@ enum class ResizeHandle {
     Left,
 };
 
-/// 标尺条厚度与视口顶栏留白（panel 局部系 px）。顶栏占两行（标题/对齐 + 预设下拉），
+/// 标尺条厚度与视口顶栏留白（panel 局部系 px）。顶栏占三行（场景页签 + 标题/对齐 + 预设下拉），
 /// 其下是标尺条，画布内容从 kViewportTopInset 开始。
 constexpr float kRulerThickness = 16.0f;
-constexpr float kViewportTopInset = 68.0f;
+constexpr float kViewportTopInset = 94.0f;
 
 class ViewportPanel : public EditorPanel {
 public:

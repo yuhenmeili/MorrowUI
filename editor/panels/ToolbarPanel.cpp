@@ -4,6 +4,7 @@
 
 #include "EditorShell.h"
 #include "morrow/elements/MRButton.h"
+#include "morrow/elements/MRPopupMenu.h"
 #include "panels/AssetBrowserPanel.h"
 #include "panels/BuildPanel.h"
 #include "panels/InspectorPanel.h"
@@ -19,6 +20,11 @@ ToolbarPanel::ToolbarPanel(EditorShell& shell) : m_shell(shell) {
 ///（EditorShell 创建，文案由 EditorShell::refreshSnapButtons 维护）。
 void ToolbarPanel::build() {
     m_shell.addLabel(panel, "MorrowEditor", 8.0f, 5.0f, 150.0f, 28.0f);
+    // Open：弹出项目内 .scene 列表，选择后作为新页签打开（与当前场景并排切换）
+    m_shell.m_openButton = m_shell.addButton(panel, L"Open", 112.0f, 4.0f, 56.0f, 30.0f, nullptr);
+    m_shell.m_buttonConnections.emplace_back(m_shell.m_openButton->events().onClicked.connect([this, weak = std::weak_ptr<MRButton>(m_shell.m_openButton)](BaseButton&) {
+        m_shell.showSceneMenu(weak.lock());
+    }));
     m_shell.addButton(panel, L"Save", 170.0f, 4.0f, 66.0f, 30.0f, [this] {
         std::string error;
         if (m_shell.m_session->save(error))

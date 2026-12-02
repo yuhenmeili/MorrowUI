@@ -112,6 +112,10 @@ std::string vector4Value(float x, float y, float z, float w) {
     return buffer;
 }
 
+/// 视口顶栏首行（场景页签行）内控件的 y；其下两行整体下移 kSceneTabRowHeight。
+constexpr float kSceneTabY = 2.0f;
+constexpr float kSceneTabRowHeight = 26.0f;
+
 }  // namespace
 
 namespace morrow::editor {
@@ -252,14 +256,23 @@ void EditorShell::editClearGuides() {
     setStatus("Cleared all guides");
 }
 
+void EditorShell::activateScene(const std::filesystem::path& key, const std::shared_ptr<EditorSession>& session) {
+    m_session = session;
+    m_scenePath = key;
+    m_selectedNodeId.clear();
+    m_lastNotifiedSelection.clear();
+    m_inspector->clearAsset();
+    m_inspector->lastSchemaSignature.clear();
+    m_sceneTree->refresh();
+    m_viewport->rebuildRuntime();
+    m_inspector->refresh(true);
+    refreshSceneTabs();
+}
+
 void EditorShell::openScene(const std::filesystem::path& scenePath) {
     std::error_code normalizeError;
     const auto normalized = std::filesystem::weakly_canonical(scenePath, normalizeError);
     const auto key = normalizeError ? scenePath.lexically_normal() : normalized;
-    if (key == m_scenePath) {
-        refreshSceneSwitcher();
-        return;
-    }
     // 当前会话入缓存（含撤销历史），目标会话优先复用
     const auto upsertCurrent = [this]() {
         const auto existing = std::find_if(m_openScenes.begin(), m_openScenes.end(), [this](const auto& entry) { return entry.first == m_scenePath; });
@@ -269,6 +282,10 @@ void EditorShell::openScene(const std::filesystem::path& scenePath) {
             m_openScenes.emplace_back(m_scenePath, m_session);
     };
     upsertCurrent();
+    if (key == m_scenePath) {
+        refreshSceneTabs();
+        return;
+    }
     std::shared_ptr<EditorSession> session;
     const auto cached = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&key](const auto& entry) { return entry.first == key; });
     if (cached != m_openScenes.end()) {
@@ -281,25 +298,165 @@ void EditorShell::openScene(const std::filesystem::path& scenePath) {
             return;
         }
         m_openScenes.emplace_back(key, session);
-        // 缓存上限 8：淘汰最早的非当前项
-        for (size_t index = 0; m_openScenes.size() > 8 && index < m_openScenes.size();) {
-            if (m_openScenes[index].second != session)
+        // 页签上限 24：淘汰最早的非当前、非脏会话（脏会话含未保存修改，不淘汰）
+        for (size_t index = 0; m_openScenes.size() > 24 && index < m_openScenes.size();) {
+            if (m_openScenes[index].second != session && !m_openScenes[index].second->isDirty())
                 m_openScenes.erase(m_openScenes.begin() + static_cast<long>(index));
             else
                 ++index;
         }
     }
-    m_session = session;
-    m_scenePath = key;
-    m_selectedNodeId.clear();
-    m_lastNotifiedSelection.clear();
-    m_inspector->clearAsset();
-    m_inspector->lastSchemaSignature.clear();
-    m_sceneTree->refresh();
-    m_viewport->rebuildRuntime();
-    m_inspector->refresh(true);
-    refreshSceneSwitcher();
+    activateScene(key, session);
     setStatus("Opened scene " + key.generic_string());
+}
+
+void EditorShell::closeScene(const std::filesystem::path& scenePath) {
+    const auto entry = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&scenePath](const auto& item) { return item.first == scenePath; });
+    if (entry == m_openScenes.end())
+        return;
+    if (m_openScenes.size() <= 1) {
+        setStatus("At least one scene must stay open");
+        return;
+    }
+    const auto tab = std::find_if(m_sceneTabs.begin(), m_sceneTabs.end(), [&scenePath](const SceneTab& item) { return item.path == scenePath; });
+    // 脏场景首次点关闭只提示（再点一次才丢弃），避免误关丢修改
+    if (entry->second->isDirty() && (tab == m_sceneTabs.end() || !tab->discardArmed)) {
+        if (tab != m_sceneTabs.end())
+            tab->discardArmed = true;
+        setStatus("Unsaved changes in " + scenePath.filename().generic_string() + ": click its x again to discard them, or Ctrl+S to save");
+        return;
+    }
+    const size_t index = static_cast<size_t>(entry - m_openScenes.begin());
+    const bool wasCurrent = entry->second == m_session;
+    const std::string name = scenePath.filename().generic_string();
+    m_openScenes.erase(entry);
+    if (wasCurrent) {
+        // 关闭的是当前页：切到相邻页签（优先右侧，否则左侧）
+        const auto& next = m_openScenes[std::min(index, m_openScenes.size() - 1)];
+        activateScene(next.first, next.second);
+    } else {
+        refreshSceneTabs();
+    }
+    setStatus("Closed scene " + name);
+}
+
+void EditorShell::refreshSceneTabs() {
+    if (!m_viewport->panel)
+        return;
+    for (auto& item : m_sceneTabs) {
+        if (item.tab)
+            m_viewport->panel->removeChild(item.tab);
+        if (item.close)
+            m_viewport->panel->removeChild(item.close);
+    }
+    m_sceneTabs.clear();
+    const float panelWidth = m_viewport->panel->getTransform()->getSize().x;
+    m_sceneTabsWidth = panelWidth;
+    float x = 8.0f;
+    for (const auto& [path, session] : m_openScenes) {
+        SceneTab item;
+        item.path = path;
+        item.dirty = session->isDirty();
+        const bool active = path == m_scenePath;
+        const std::wstring name = wide(path.filename().generic_string());
+        const float tabWidth = std::clamp(7.2f * static_cast<float>(name.size()) + (item.dirty ? 44.0f : 28.0f), 96.0f, 220.0f);
+        const bool fits = x + tabWidth + 24.0f <= panelWidth - 8.0f;
+        const Vector4 background = active ? Vector4(0.16f, 0.31f, 0.63f, 1.0f) : Vector4(0.13f, 0.15f, 0.19f, 1.0f);
+
+        item.tab = MRButton::create();
+        item.tab->setText(item.dirty ? name + L" *" : name, "default");
+        item.tab->setTextFontSize(13.0f);
+        item.tab->setTextColor(Vector4(0.92f, 0.94f, 0.97f, 1.0f));
+        item.tab->setBackgroundColor(background);
+        item.tab->setHoverColor(active ? Vector4(0.30f, 0.55f, 0.95f, 1.0f) : Vector4(0.19f, 0.23f, 0.30f, 1.0f));
+        item.tab->setPressedColor(Vector4(0.10f, 0.22f, 0.48f, 1.0f));
+        item.tab->setCornerRadius(3.0f);
+        item.tab->getTransform()->setPosition(x, kSceneTabY, 0.0f);
+        item.tab->getTransform()->setSize(tabWidth, 22.0f);
+        item.tab->setVisible(fits);
+        item.tabClick = item.tab->events().onClicked.connect([this, path](BaseButton&) { openScene(path); });
+        m_viewport->panel->addChild(item.tab);
+
+        // 关闭钮：脏场景显示实心圆点（Godot 语义），保存后变回 x
+        item.close = MRButton::create();
+        item.close->setText(item.dirty ? L"\u25cf" : L"\u00d7", "default");
+        item.close->setTextFontSize(item.dirty ? 10.0f : 14.0f);
+        item.close->setTextColor(Vector4(0.92f, 0.94f, 0.97f, 1.0f));
+        item.close->setBackgroundColor(background);
+        item.close->setHoverColor(Vector4(0.60f, 0.22f, 0.22f, 1.0f));
+        item.close->setPressedColor(Vector4(0.45f, 0.14f, 0.14f, 1.0f));
+        item.close->setCornerRadius(3.0f);
+        item.close->getTransform()->setPosition(x + tabWidth + 2.0f, kSceneTabY, 0.0f);
+        item.close->getTransform()->setSize(22.0f, 22.0f);
+        item.close->setVisible(fits);
+        item.closeClick = item.close->events().onClicked.connect([this, path](BaseButton&) { closeScene(path); });
+        m_viewport->panel->addChild(item.close);
+
+        x += tabWidth + 28.0f;
+        m_sceneTabs.push_back(std::move(item));
+    }
+    if (m_sceneTabAddButton) {
+        m_sceneTabAddButton->getTransform()->setPosition(x, kSceneTabY, 0.0f);
+        m_sceneTabAddButton->setVisible(x + 26.0f <= panelWidth - 8.0f);
+    }
+}
+
+void EditorShell::syncSceneTabs() {
+    if (!m_viewport->panel)
+        return;
+    // 视口宽度变了（窗口缩放/拖动停靠分隔条）：重算页签是否排得下
+    const float panelWidth = m_viewport->panel->getTransform()->getSize().x;
+    if (panelWidth != m_sceneTabsWidth) {
+        refreshSceneTabs();
+        return;
+    }
+    for (const auto& item : m_sceneTabs) {
+        const auto entry = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&item](const auto& candidate) { return candidate.first == item.path; });
+        if (entry == m_openScenes.end())
+            continue;
+        if (entry->second->isDirty() != item.dirty) {
+            refreshSceneTabs();
+            return;
+        }
+    }
+}
+
+void EditorShell::showSceneMenu(const std::shared_ptr<UIWidget>& anchor) {
+    if (!m_shellRoot)
+        return;
+    if (!m_sceneMenu) {
+        m_sceneMenu = MRPopupMenu::create();
+        m_sceneMenu->setMenuWidth(320.0f);
+        m_sceneMenu->setItemHeight(26.0f);
+        m_sceneMenu->attachTo(m_shellRoot);
+        m_sceneMenuConnection = m_sceneMenu->events().onItemSelected.connect([this](MRPopupMenu&, int id, const std::wstring&) {
+            if (id < 0 || id >= static_cast<int>(m_sceneMenuPaths.size()))
+                return;
+            openScene(m_sceneMenuPaths[static_cast<size_t>(id)]);
+        });
+    }
+    m_sceneMenu->clear();
+    m_sceneMenuPaths.clear();
+    // 现扫一遍文件系统，列出新加入的 .scene
+    std::string error;
+    m_fileSystem.refresh(error);
+    std::vector<const ProjectFileEntry*> scenes;
+    for (const auto& entry : m_fileSystem.entries())
+        if (!entry.directory && entry.relativePath.extension() == ".scene")
+            scenes.push_back(&entry);
+    std::sort(scenes.begin(), scenes.end(), [](const ProjectFileEntry* a, const ProjectFileEntry* b) { return a->relativePath.generic_string() < b->relativePath.generic_string(); });
+    // 菜单不滚动：最多列 28 个（26px 行高可在窗口高度内排下），其余提示走 FileSystem
+    constexpr size_t kMaxListed = 28;
+    for (size_t index = 0; index < std::min(scenes.size(), kMaxListed); ++index) {
+        m_sceneMenu->addItem(wide(scenes[index]->relativePath.generic_string()), static_cast<int>(m_sceneMenuPaths.size()));
+        m_sceneMenuPaths.push_back(m_fileSystem.projectRoot() / scenes[index]->relativePath);
+    }
+    if (scenes.empty())
+        m_sceneMenu->addItem(L"(no .scene files in project)", 0, false);
+    else if (scenes.size() > kMaxListed)
+        m_sceneMenu->addItem(L"... and " + std::to_wstring(scenes.size() - kMaxListed) + L" more (open from FileSystem)", 0, false);
+    if (anchor)
+        m_sceneMenu->popupBelow(anchor->getWorldSpaceAABB());
 }
 
 void EditorShell::printShortcuts() {
@@ -323,18 +480,6 @@ void EditorShell::printShortcuts() {
     };
     for (const char* line : lines)
         setStatus(line);
-}
-
-void EditorShell::refreshSceneSwitcher() {
-    if (!m_sceneSwitcher)
-        return;
-    m_sceneSwitcher->clearOptions();
-    int id = 0;
-    for (const auto& entry : m_openScenes) {
-        m_sceneSwitcher->addOption(wide(entry.first.filename().generic_string()), id);
-        ++id;
-    }
-    m_sceneSwitcher->setText(L"Scene: " + wide(m_scenePath.filename().generic_string()), "default");
 }
 
 void EditorShell::refreshSnapButtons() {
@@ -888,9 +1033,21 @@ void EditorShell::buildLayout() {
     m_sceneTree->createButton->getTransform()->setSize(34.0f, 28.0f);
     m_sceneTree->createButtonConnection = m_sceneTree->createButton->events().onClicked.connect([this](BaseButton&) { m_sceneTree->showCreateDialog(); });
     m_sceneTree->panel->addChild(m_sceneTree->createButton);
-    addLabel(m_viewport->panel, "2D Viewport", 8.0f, 4.0f, 104.0f, 22.0f);
-    // 顶栏两行排布（适配窄 framebuffer）：行一 = 标题 + 对齐/分布按钮，
-    // 行二 = Anchor/Canvas/Scene 下拉 + Snap/Step；其下标尺条，画布从 kViewportTopInset 起。
+    // 顶栏首行：场景页签（Godot 式，页签本体由 refreshSceneTabs 重建）+ 末尾"+"弹出场景列表
+    m_sceneTabAddButton = MRButton::create();
+    m_sceneTabAddButton->setText(L"+", "default");
+    m_sceneTabAddButton->setTextFontSize(16.0f);
+    m_sceneTabAddButton->setBackgroundColor(Vector4(0.16f, 0.31f, 0.55f, 1.0f));
+    m_sceneTabAddButton->setHoverColor(Vector4(0.25f, 0.48f, 0.76f, 1.0f));
+    m_sceneTabAddButton->setCornerRadius(3.0f);
+    m_sceneTabAddButton->getTransform()->setSize(26.0f, 22.0f);
+    m_buttonConnections.emplace_back(m_sceneTabAddButton->events().onClicked.connect([this, weak = std::weak_ptr<MRButton>(m_sceneTabAddButton)](BaseButton&) {
+        showSceneMenu(weak.lock());
+    }));
+    m_viewport->panel->addChild(m_sceneTabAddButton);
+    // 顶栏三行排布（适配窄 framebuffer）：行一 = 场景页签，行二 = 标题 + 对齐/分布按钮，
+    // 行三 = Anchor/Canvas 下拉 + Snap/Step；其下标尺条，画布从 kViewportTopInset 起。
+    addLabel(m_viewport->panel, "2D Viewport", 8.0f, 4.0f + kSceneTabRowHeight, 104.0f, 22.0f);
     {
         struct AlignEntry {
             const wchar_t* label;
@@ -902,7 +1059,7 @@ void EditorShell::buildLayout() {
         };
         float buttonX = 118.0f;
         for (const auto& entry : entries) {
-            auto button = addButton(m_viewport->panel, entry.label, buttonX, 3.0f, 30.0f, 22.0f, [this, mode = entry.mode] { editAlign(mode); });
+            auto button = addButton(m_viewport->panel, entry.label, buttonX, 3.0f + kSceneTabRowHeight, 30.0f, 22.0f, [this, mode = entry.mode] { editAlign(mode); });
             button->setTextFontSize(12.0f);
             button->setBackgroundColor(Vector4(0.16f, 0.20f, 0.26f, 1.0f));
             button->setHoverColor(Vector4(0.22f, 0.30f, 0.40f, 1.0f));
@@ -913,7 +1070,7 @@ void EditorShell::buildLayout() {
             buttonX += 33.0f;
         }
     }
-    // 行二：预设下拉 + 吸附开关/步长（迁自工具栏，工具栏按窄窗口压缩）
+    // 行三：预设下拉 + 吸附开关/步长（迁自工具栏，工具栏按窄窗口压缩）
     {
         const auto makeDropDown = [](const std::shared_ptr<MROptionButton>& button, float x, float y, float w) {
             button->setTextFontSize(12.0f);
@@ -928,7 +1085,7 @@ void EditorShell::buildLayout() {
         // 锚点预设（选中节点后设置 anchor 三键，保持视觉矩形换算 offsets）
         auto presetButton = MROptionButton::create();
         presetButton->setText(L"Anchor Preset", "default");
-        makeDropDown(presetButton, 8.0f, 28.0f, 118.0f);
+        makeDropDown(presetButton, 8.0f, 28.0f + kSceneTabRowHeight, 118.0f);
         const wchar_t* presetNames[] = {L"Top Left", L"Top Center", L"Top Right", L"Middle Left", L"Center", L"Middle Right",
                                         L"Bottom Left", L"Bottom Center", L"Bottom Right", L"Full Rect", L"Stretch Horizontal", L"Stretch Vertical"};
         for (int index = 0; index < 12; ++index)
@@ -941,7 +1098,7 @@ void EditorShell::buildLayout() {
         // 画布分辨率预设：固定尺寸预览触发容器/锚点真实重排（含安全区红条）
         auto canvasButton = MROptionButton::create();
         canvasButton->setText(L"Canvas: Fit", "default");
-        makeDropDown(canvasButton, 132.0f, 28.0f, 118.0f);
+        makeDropDown(canvasButton, 132.0f, 28.0f + kSceneTabRowHeight, 118.0f);
         const wchar_t* canvasNames[] = {L"Fit", L"1920x1080", L"1280x720", L"800x480", L"480x800", L"1920x720"};
         for (int index = 0; index < 6; ++index)
             canvasButton->addOption(canvasNames[index], index);
@@ -950,25 +1107,14 @@ void EditorShell::buildLayout() {
             source.setText(L"Canvas: " + source.getSelectedText(), "default");
         });
         m_viewport->panel->addChild(canvasButton);
-        // 场景切换器：列出打开过的场景（会话缓存，切回不丢撤销）
-        auto sceneButton = MROptionButton::create();
-        sceneButton->setText(L"Scene: -", "default");
-        makeDropDown(sceneButton, 256.0f, 28.0f, 150.0f);
-        m_sceneSwitcherConnection = sceneButton->selectionEvents().onSelected.connect([this](MROptionButton&, int id, const std::wstring&) {
-            if (id < 0 || id >= static_cast<int>(m_openScenes.size()))
-                return;
-            openScene(m_openScenes[static_cast<size_t>(id)].first);
-        });
-        m_sceneSwitcher = sceneButton;
-        m_viewport->panel->addChild(sceneButton);
         // 吸附开关 + 步长循环（原工具栏迁入）
-        m_viewport->snapButton = addButton(m_viewport->panel, L"Snap: On", 414.0f, 28.0f, 78.0f, 22.0f, [this] {
+        m_viewport->snapButton = addButton(m_viewport->panel, L"Snap: On", 414.0f, 28.0f + kSceneTabRowHeight, 78.0f, 22.0f, [this] {
             m_viewport->snapEnabled = !m_viewport->snapEnabled;
             m_viewport->refreshGuides();
             refreshSnapButtons();
             setStatus(m_viewport->snapEnabled ? "Snapping enabled" : "Snapping disabled");
         });
-        m_viewport->stepButton = addButton(m_viewport->panel, L"Step: 10", 498.0f, 28.0f, 84.0f, 22.0f, [this] {
+        m_viewport->stepButton = addButton(m_viewport->panel, L"Step: 10", 498.0f, 28.0f + kSceneTabRowHeight, 84.0f, 22.0f, [this] {
             const float steps[] = {1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 50.0f};
             float& step = m_viewport->snapStep;
             for (size_t index = 0; index < sizeof(steps) / sizeof(steps[0]); ++index) {
@@ -1229,6 +1375,8 @@ void EditorShell::handleInput(std::vector<TouchEvent>& events) {
             }
             if (m_assetsPanel->contextMenu && m_assetsPanel->contextMenu->isOpen() && !isDescendantOf(event.target, m_assetsPanel->contextMenu))
                 m_assetsPanel->contextMenu->hide();
+            if (m_sceneMenu && m_sceneMenu->isOpen() && !isDescendantOf(event.target, m_sceneMenu))
+                m_sceneMenu->hide();
         }
         if (event.eventType == TOUCH_EVENT_TYPE_KEY_DOWN && event.keyCode == TOUCH_KEY_DELETE && !event.target &&
             (!m_sceneTree->createDialog || !m_sceneTree->createDialog->isOpen()) && !m_sceneTree->renameEdit) {
@@ -1279,6 +1427,10 @@ void EditorShell::handleKeyEvent(const TouchEvent& rawEvent) {
         }
         if (m_assetsPanel->contextMenu && m_assetsPanel->contextMenu->isOpen()) {
             m_assetsPanel->contextMenu->hide();
+            return;
+        }
+        if (m_sceneMenu && m_sceneMenu->isOpen()) {
+            m_sceneMenu->hide();
             return;
         }
         if (m_assetsPanel->createAssetDialog && m_assetsPanel->createAssetDialog->isOpen()) {
@@ -1477,13 +1629,13 @@ bool EditorShell::initialize(std::string& error) {
     m_assetsPanel->importAssets();
     m_sceneTree->refresh();
     m_viewport->rebuildRuntime();
-    // 初始场景入缓存，供切换器列出（统一规范化路径形态，与 openScene 的 key 一致）
+    // 初始场景入缓存，成为首个页签（统一规范化路径形态，与 openScene 的 key 一致）
     std::error_code normalizeError;
     const auto normalizedScene = std::filesystem::weakly_canonical(m_scenePath, normalizeError);
     if (!normalizeError)
         m_scenePath = normalizedScene;
     m_openScenes.emplace_back(m_scenePath, m_session);
-    refreshSceneSwitcher();
+    refreshSceneTabs();
     if (m_engine) {
         // 动画帧推进：编辑器内实时预览（采样直写运行时 Widget，不动文档）
         m_animationTickConnection = m_engine->events().onFrameBegin.connect([this] {
@@ -1492,6 +1644,8 @@ bool EditorShell::initialize(std::string& error) {
             });
             if (m_bottomTabs && m_bottomTabs->currentTabId() == "animation")
                 m_animation->onTick();
+            // 页签脏标记跟随会话（编辑/保存/撤销都会改变脏状态，无独立通知，按帧比对）
+            syncSceneTabs();
         });
     }
     if (m_engine) {

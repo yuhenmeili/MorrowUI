@@ -129,12 +129,25 @@ private:
     /// 清空视口参考线（场景树右键菜单）。
     void editClearGuides();
 
-    /// 把另一个 .scene 装入当前编辑会话（FileSystem 右键 Open Scene / 场景切换器）。
-    /// 打开过的会话按路径缓存（含撤销历史），切回不丢状态。
+    /// 打开 .scene 为新页签并切换过去；已打开的页签只切换（会话按路径缓存，
+    /// 含撤销历史，切回不丢状态）。打开入口：工具栏 Open / 页签"+" / 场景菜单 / FileSystem。
     void openScene(const std::filesystem::path& scenePath);
 
-    /// 重建顶栏场景切换下拉的选项与文案。
-    void refreshSceneSwitcher();
+    /// 关闭场景页签（丢弃其会话与撤销历史）；脏场景需再点一次关闭确认丢弃，
+    /// 至少保留一个页签。
+    void closeScene(const std::filesystem::path& scenePath);
+
+    /// 重建顶栏场景页签（页签数/当前页变化时调用）。
+    void refreshSceneTabs();
+
+    /// 按会话脏状态同步页签文案/关闭钮（每帧调用，仅变化时改动控件）。
+    void syncSceneTabs();
+
+    /// 在锚点控件下方弹出项目内 .scene 列表（选择即打开为页签）。
+    void showSceneMenu(const std::shared_ptr<UIWidget>& anchor);
+
+    /// 切换当前会话并刷新全部面板（不改动页签缓存）。
+    void activateScene(const std::filesystem::path& key, const std::shared_ptr<EditorSession>& session);
 
     /// 更新视口吸附开关/步长按钮文案（按钮在视口顶栏第二行）。
     void refreshSnapButtons();
@@ -214,10 +227,25 @@ private:
     std::vector<Observable<BaseButton&>::Connection> m_buttonConnections;
     Observable<MROptionButton&, int, const std::wstring&>::Connection m_anchorPresetConnection;
     Observable<MROptionButton&, int, const std::wstring&>::Connection m_canvasPresetConnection;
-    /// 打开过的场景会话缓存（路径 → session，含撤销历史），供切换器复用。
+    /// 打开的场景页签缓存（路径 → session，含撤销历史），与顶栏页签一一对应。
     std::vector<std::pair<std::filesystem::path, std::shared_ptr<EditorSession>>> m_openScenes;
-    std::shared_ptr<MROptionButton> m_sceneSwitcher;
-    Observable<MROptionButton&, int, const std::wstring&>::Connection m_sceneSwitcherConnection;
+    /// 场景页签（视口顶栏首行，Godot 式）：每项 = 页签按钮 + 关闭按钮。
+    struct SceneTab {
+        std::shared_ptr<MRButton> tab;
+        std::shared_ptr<MRButton> close;
+        std::filesystem::path path;
+        bool dirty = false;          // 上次同步到的脏状态
+        bool discardArmed = false;   // 脏场景首次点关闭：置位，再点一次才丢弃
+        Observable<BaseButton&>::Connection tabClick;
+        Observable<BaseButton&>::Connection closeClick;
+    };
+    std::vector<SceneTab> m_sceneTabs;
+    float m_sceneTabsWidth = -1.0f;   // 上次排布页签时的视口宽度
+    std::shared_ptr<MRButton> m_sceneTabAddButton;
+    std::shared_ptr<MRButton> m_openButton;
+    std::shared_ptr<MRPopupMenu> m_sceneMenu;
+    Observable<MRPopupMenu&, int, const std::wstring&>::Connection m_sceneMenuConnection;
+    std::vector<std::filesystem::path> m_sceneMenuPaths;
     std::shared_ptr<CommandPalette> m_commandPalette;
     std::vector<Observable<MRTextEdit&, const std::wstring&>::Connection> m_copyConnections;
     std::string m_status;
