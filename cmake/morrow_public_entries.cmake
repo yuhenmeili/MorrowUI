@@ -27,6 +27,7 @@ set(MORROW_PUBLIC_ENTRIES
     "elements/MRCheckBox.h"
     "elements/MRCheckButton.h"
     "elements/MRColor.h"
+    "elements/MRColorPicker.h"
     "elements/MRFlowingLight.h"
     "elements/MRFrameAnimation.h"
     "elements/MRGearsIris.h"

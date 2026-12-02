@@ -19,6 +19,7 @@
 #include "morrow/elements/MRLineEdit.h"
 #include "morrow/elements/MRPopupMenu.h"
 #include "morrow/elements/MRPopup.h"
+#include "morrow/elements/MRColorPicker.h"
 #include "morrow/elements/MROptionButton.h"
 #include "layout/EditorLayoutController.h"
 #include "assets/AssetTypeCatalog.h"
@@ -1203,7 +1204,10 @@ void EditorShell::handleInput(std::vector<TouchEvent>& events) {
             m_viewport->transformChanged = false;
             continue;
         }
-        if (pointerEvent && m_sceneTree->createDialog && m_sceneTree->createDialog->isOpen()) {
+        // 模态弹出（新建节点对话框 / 取色器）：吞掉全部指针事件，面板自身的交互走正常派发
+        //（取色器面板外的点击由弹出层自行关闭）
+        const bool modalOpen = (m_sceneTree->createDialog && m_sceneTree->createDialog->isOpen()) || (m_inspector->colorPicker && m_inspector->colorPicker->isOpen());
+        if (pointerEvent && modalOpen) {
             m_viewport->dragging = false;
             m_viewport->resizing = false;
             m_viewport->rotating = false;
@@ -1222,9 +1226,6 @@ void EditorShell::handleInput(std::vector<TouchEvent>& events) {
             }
             if (m_inspector->assetMenu && m_inspector->assetMenu->isOpen() && !isDescendantOf(event.target, m_inspector->assetMenu)) {
                 m_inspector->assetMenu->hide();
-            }
-            if (m_inspector->colorPopup && m_inspector->colorPopup->isOpen() && !isDescendantOf(event.target, m_inspector->colorPopup)) {
-                m_inspector->colorPopup->hide();
             }
             if (m_assetsPanel->contextMenu && m_assetsPanel->contextMenu->isOpen() && !isDescendantOf(event.target, m_assetsPanel->contextMenu))
                 m_assetsPanel->contextMenu->hide();
@@ -1270,6 +1271,10 @@ void EditorShell::handleKeyEvent(const TouchEvent& rawEvent) {
     if (key == TOUCH_KEY_ESCAPE && press) {
         if (m_commandPalette && m_commandPalette->isOpen()) {
             m_commandPalette->close();
+            return;
+        }
+        if (m_inspector->colorPicker && m_inspector->colorPicker->isOpen()) {
+            m_inspector->colorPicker->hide();
             return;
         }
         if (m_assetsPanel->contextMenu && m_assetsPanel->contextMenu->isOpen()) {

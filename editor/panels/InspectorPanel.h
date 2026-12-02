@@ -9,6 +9,7 @@
 
 #include "morrow/core/Observable.h"
 #include "morrow/base/EventDispatcher.h"
+#include "morrow/base/UIWidget.h"
 #include "panels/EditorPanel.h"
 
 namespace morrow {
@@ -16,10 +17,11 @@ class BaseButton;
 class MRButton;
 class MRCheckBox;
 class MRColor;
+class MRColorPicker;
+class MRColorPickerPopup;
 class MRLineEdit;
 class MROptionButton;
 class MRPopupMenu;
-class MRPopup;
 class MRSelectableButton;
 class MRSlider;
 class MRTextEdit;
@@ -44,6 +46,8 @@ struct InspectorBinding {
     std::shared_ptr<MRCheckBox> checkBox;
     std::shared_ptr<MRSlider> slider;
     std::shared_ptr<MROptionButton> optionButton;
+    /// Color 行的当前色色板（点击弹出取色器；连续编辑时同步刷新）。
+    std::shared_ptr<MRColor> colorSwatch;
 };
 
 class InspectorPanel : public EditorPanel {
@@ -97,14 +101,10 @@ private:
     std::shared_ptr<MRLineEdit> searchBox;
     EventConnection searchClickConnection;
     std::vector<Observable<BaseButton&>::Connection> headerConnections;
-    /// 颜色选择器弹出（色板 MVP）。
-    std::shared_ptr<MRPopup> colorPopup;
-    std::shared_ptr<UIWidget> colorPopupContent;
+    /// 取色器弹出（MRColorPickerPopup，Godot 式：SV/色相/通道滑块/HEX/预设；面板外点击自动关闭）。
+    std::shared_ptr<MRColorPickerPopup> colorPicker;
     std::string colorEditProperty;
-    float colorEditAlpha = 1.0f;
-    /// 最近使用的颜色（"Color(r, g, b, a)" 序列化形态，最多 8 个）。
-    std::vector<std::string> recentColors;
-    std::vector<EventConnection> colorPopupConnections;
+    Observable<MRColorPicker&, const Vector4&, bool>::Connection colorPickerConnection;
     /// number 范围属性的滑块连接（随 refresh 重建）。
     std::vector<Observable<MRSlider&, float>::Connection> sliderConnections;
     /// enum 属性下拉的连接（随 refresh 重建）。
@@ -121,14 +121,11 @@ private:
     /// 分组标题点击：切换折叠并重建（会话内记忆）。
     void toggleComponentCollapsed(const std::string& component);
 
-    /// 打开取色器弹出（世界坐标定位）。
-    void openColorPicker(const InspectorProperty& property, float worldX, float worldY);
+    /// 在色板下方弹出取色器（世界坐标定位，面板夹在窗口内）。
+    void openColorPicker(const InspectorProperty& property, const Math::Rect& swatchWorldBounds);
 
-    /// 懒建取色器弹窗骨架（预设色板 + 当前色预览 + 最近使用行）。
-    void ensureColorPopup();
-
-    /// 记录最近使用的颜色（去重置顶，上限 8）。
-    void pushRecentColor(const std::string& value);
+    /// 懒建取色器弹出（一次创建，最近使用色跨选中保留）。
+    void ensureColorPicker();
 
     EditorShell& m_shell;
 };

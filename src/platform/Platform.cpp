@@ -144,6 +144,12 @@ void Platform::resolveInputTargets(const FrameStateSharedPtr& frameState) {
         const bool isKeyboardEvent = touchEvent.eventType == TOUCH_EVENT_TYPE_CHARACTER || touchEvent.eventType == TOUCH_EVENT_TYPE_KEY_DOWN;
         if (isKeyboardEvent) {
             resolvedTarget = m_keyboardFocusTarget.lock();
+            // 焦点控件已随弹层等隐藏时不再接收按键（否则文字输入落进不可见的输入框），
+            // 并清掉悬挂焦点，待下一次点击重新指派
+            if (resolvedTarget && !resolvedTarget->getVisible()) {
+                m_keyboardFocusTarget.reset();
+                resolvedTarget = nullptr;
+            }
         }
         const bool isCapturedEvent = touchEvent.eventType == TOUCH_EVENT_TYPE_MOVE || touchEvent.eventType == TOUCH_EVENT_TYPE_RELEASE;
         if (!isKeyboardEvent && isCapturedEvent) {

@@ -23,10 +23,10 @@ void main() {
     const vec2 b = vec2(-0.085, -0.175);
     const vec2 c = vec2(0.285, 0.215);
     const float halfWidth = 0.062;
-    float distance = min(sdSegment(p, a, b), sdSegment(p, b, c)) - halfWidth;
+    float markDistance = min(sdSegment(p, a, b), sdSegment(p, b, c)) - halfWidth;
     // 边缘抗锯齿：约 1.25 像素的过渡带
     float aa = 1.25 / max(max(displaySize.x, displaySize.y), 1.0);
-    float coverage = clamp(0.5 - distance / aa, 0.0, 1.0);
+    float coverage = clamp(0.5 - markDistance / aa, 0.0, 1.0);
     fragColor = instanceColor();
     fragColor.a *= coverage * instanceAlpha();
 }

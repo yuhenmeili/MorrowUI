@@ -17,6 +17,7 @@
 #include "morrow/elements/MRButton.h"
 #include "morrow/elements/MRCheckBox.h"
 #include "morrow/elements/MRColor.h"
+#include "morrow/elements/MRColorPicker.h"
 #include "morrow/elements/MRLabel.h"
 #include "morrow/elements/MRLineEdit.h"
 #include "morrow/elements/MRPopupMenu.h"
@@ -88,6 +89,35 @@ std::string formatNumber(float value) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%.6g", value);
     return buffer;
+}
+
+/// Color(r, g, b, a) 序列化值 → 颜色（非法时为白）。
+morrow::Vector4 parseColorValue(const std::string& value) {
+    std::vector<std::string> rgba;
+    if (!parseTypedComponents(value, "Color", rgba) || rgba.size() != 4)
+        return morrow::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+    try {
+        return morrow::Vector4(std::stof(rgba[0]), std::stof(rgba[1]), std::stof(rgba[2]), std::stof(rgba[3]));
+    } catch (...) {
+        return morrow::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+}
+
+std::string colorValue(const morrow::Vector4& color) {
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer), "Color(%.3f, %.3f, %.3f, %.3f)", color.x, color.y, color.z, color.w);
+    return buffer;
+}
+
+/// 取色器预设色板（UI 常用色，16 个）。
+const morrow::Vector4 (&colorPalette())[16] {
+    static const morrow::Vector4 palette[16] = {
+        morrow::Vector4(1.00f, 1.00f, 1.00f, 1.0f), morrow::Vector4(0.75f, 0.77f, 0.80f, 1.0f), morrow::Vector4(0.50f, 0.52f, 0.56f, 1.0f), morrow::Vector4(0.25f, 0.27f, 0.30f, 1.0f),
+        morrow::Vector4(0.06f, 0.07f, 0.09f, 1.0f), morrow::Vector4(0.86f, 0.20f, 0.20f, 1.0f), morrow::Vector4(0.95f, 0.55f, 0.15f, 1.0f), morrow::Vector4(0.98f, 0.75f, 0.19f, 1.0f),
+        morrow::Vector4(0.93f, 0.90f, 0.30f, 1.0f), morrow::Vector4(0.30f, 0.70f, 0.30f, 1.0f), morrow::Vector4(0.20f, 0.70f, 0.65f, 1.0f), morrow::Vector4(0.30f, 0.80f, 0.95f, 1.0f),
+        morrow::Vector4(0.25f, 0.45f, 0.90f, 1.0f), morrow::Vector4(0.40f, 0.35f, 0.80f, 1.0f), morrow::Vector4(0.65f, 0.35f, 0.80f, 1.0f), morrow::Vector4(0.95f, 0.55f, 0.75f, 1.0f),
+    };
+    return palette;
 }
 
 void addInspectorText(morrow::editor::InspectorPanel& inspector, const std::string& text, float y) {
@@ -177,6 +207,8 @@ void InspectorPanel::refresh(bool force) {
     if (!selectedAssetId.empty()) {
         while (panel->m_children.size() > (searchBox ? 2u : 1u))
             panel->m_children.pop_back();
+        if (colorPicker && colorPicker->isOpen())
+            colorPicker->hide();
         editConnections.clear();
         checkConnections.clear();
         interactionConnections.clear();
@@ -275,10 +307,14 @@ void InspectorPanel::refresh(bool force) {
     while (panel->m_children.size() > (searchBox ? 2u : 1u)) {
         panel->m_children.pop_back();
     }
+    // 面板重建意味着选中/过滤变了：关闭取色器，避免把颜色写到别的节点上
+    if (colorPicker && colorPicker->isOpen())
+        colorPicker->hide();
     editConnections.clear();
     checkConnections.clear();
     sliderConnections.clear();
     optionConnections.clear();
+    interactionConnections.clear();
     bindings.clear();
     if (searchBox) {
         searchBox->setVisible(true);
@@ -524,26 +560,20 @@ void InspectorPanel::refresh(bool force) {
                 bindings[property.name].edits.push_back(edit);
             }
             if (property.type == "Color") {
-                // 当前颜色色板：点击弹出取色器（色板 MVP），位于 R 按钮左侧
+                // 当前颜色色板：点击弹出取色器，位于 R 按钮左侧（MRColor 自身无
+                // Interaction 组件，需补挂才能接收点击）
                 auto swatch = MRColor::create();
-                Vector4 current(1.0f, 1.0f, 1.0f, 1.0f);
-                std::vector<std::string> rgba;
-                if (parseTypedComponents(property.value, "Color", rgba) && rgba.size() == 4) {
-                    try {
-                        current = Vector4(std::stof(rgba[0]), std::stof(rgba[1]), std::stof(rgba[2]), std::stof(rgba[3]));
-                    } catch (...) {
-                    }
-                }
-                swatch->setColor(current);
+                swatch->setColor(parseColorValue(property.value));
                 swatch->setRounding(3.0f);
                 const float swatchX = controlX + controlWidth - (hasReset ? 56.0f : 26.0f);
                 swatch->getTransform()->setPosition(swatchX, y, 0.0f);
                 swatch->getTransform()->setSize(26.0f, 28.0f);
-                if (auto interaction = swatch->getComponent<Interaction>()) {
-                    interactionConnections.emplace_back(interaction->addEventListener(
-                        TOUCH_EVENT_TYPE_RELEASE, [this, property](TouchEvent& event) { openColorPicker(property, event.positionX, event.positionY); }));
-                }
+                auto interaction = swatch->addComponent<Interaction>();
+                interaction->setClickEnabled(false);
+                interactionConnections.emplace_back(interaction->addEventListener(
+                    TOUCH_EVENT_TYPE_RELEASE, [this, property, swatch](TouchEvent&) { openColorPicker(property, swatch->getWorldSpaceAABB()); }));
                 panel->addChild(swatch);
+                bindings[property.name].colorSwatch = std::move(swatch);
             }
         } else if (property.type == "enum" && !property.enumOptions.empty() && !property.mixed && property.editable) {
             // 枚举属性：下拉选择，选中项 id 复用枚举表下标
@@ -692,6 +722,9 @@ void InspectorPanel::updateValues(const std::vector<InspectorProperty>& properti
             for (size_t index = 0; index < binding.edits.size() && index < components.size(); ++index) {
                 binding.edits[index]->setText(wide(components[index]));
             }
+            // Color 行色板随连续编辑（取色器拖动）实时刷新
+            if (binding.colorSwatch)
+                binding.colorSwatch->setColor(parseColorValue(property->value));
             continue;
         }
         if (binding.slider) {
@@ -856,124 +889,34 @@ void InspectorPanel::cancelLegacyEdit() {
     legacyEditValue.clear();
 }
 
-namespace {
-/// 取色器预设色板（UI 常用色，两行 × 8）。
-const Vector4 (&colorPalette())[16] {
-    static const Vector4 palette[16] = {
-        Vector4(1.00f, 1.00f, 1.00f, 1.0f), Vector4(0.75f, 0.77f, 0.80f, 1.0f), Vector4(0.50f, 0.52f, 0.56f, 1.0f), Vector4(0.25f, 0.27f, 0.30f, 1.0f),
-        Vector4(0.06f, 0.07f, 0.09f, 1.0f), Vector4(0.86f, 0.20f, 0.20f, 1.0f), Vector4(0.95f, 0.55f, 0.15f, 1.0f), Vector4(0.98f, 0.75f, 0.19f, 1.0f),
-        Vector4(0.93f, 0.90f, 0.30f, 1.0f), Vector4(0.30f, 0.70f, 0.30f, 1.0f), Vector4(0.20f, 0.70f, 0.65f, 1.0f), Vector4(0.30f, 0.80f, 0.95f, 1.0f),
-        Vector4(0.25f, 0.45f, 0.90f, 1.0f), Vector4(0.40f, 0.35f, 0.80f, 1.0f), Vector4(0.65f, 0.35f, 0.80f, 1.0f), Vector4(0.95f, 0.55f, 0.75f, 1.0f),
-    };
-    return palette;
-}
-
-std::string colorValue(const Vector4& color, float alpha) {
-    char buffer[96];
-    std::snprintf(buffer, sizeof(buffer), "Color(%.3f, %.3f, %.3f, %.3f)", color.x, color.y, color.z, alpha);
-    return buffer;
-}
-
-Vector4 parseColorValue(const std::string& value) {
-    std::vector<std::string> rgba;
-    if (value.rfind("Color(", 0) == 0 && value.back() == ')') {
-        std::istringstream stream(value.substr(6, value.size() - 7));
-        std::string component;
-        while (std::getline(stream, component, ','))
-            rgba.push_back(component);
-    }
-    if (rgba.size() != 4)
-        return Vector4(1.0f, 1.0f, 1.0f, 1.0f);
-    try {
-        return Vector4(std::stof(rgba[0]), std::stof(rgba[1]), std::stof(rgba[2]), std::stof(rgba[3]));
-    } catch (...) {
-        return Vector4(1.0f, 1.0f, 1.0f, 1.0f);
-    }
-}
-}  // namespace
-
-void InspectorPanel::pushRecentColor(const std::string& value) {
-    recentColors.erase(std::remove(recentColors.begin(), recentColors.end(), value), recentColors.end());
-    recentColors.insert(recentColors.begin(), value);
-    if (recentColors.size() > 8)
-        recentColors.resize(8);
-}
-
-void InspectorPanel::ensureColorPopup() {
-    if (colorPopup || !m_shell.m_shellRoot)
+void InspectorPanel::ensureColorPicker() {
+    if (colorPicker || !m_shell.m_shellRoot)
         return;
-    colorPopup = MRPopup::create();
-    colorPopup->getTransform()->setSize(248.0f, 208.0f);
-    colorPopup->attachTo(m_shell.m_shellRoot);
-    // 内容容器：重建取色器时只清它，不触碰 MRPopup 自身的背景子节点
-    colorPopupContent = std::make_shared<UIWidget>(false);
-    colorPopupContent->getTransform()->setSize(248.0f, 208.0f);
-    colorPopup->addChild(colorPopupContent);
+    colorPicker = MRColorPickerPopup::create();
+    colorPicker->attachTo(m_shell.m_shellRoot);
+    std::vector<Vector4> presets;
+    for (const auto& color : colorPalette())
+        presets.push_back(color);
+    colorPicker->picker()->setPresets(presets);
+    colorPickerConnection = colorPicker->picker()->events().onColorChanged.connect([this](MRColorPicker&, const Vector4& color, bool committing) {
+        // 拖动过程按连续编辑合并为单条撤销；松手/提交时的同值写入不产生新记录
+        const std::string value = colorValue(color);
+        applyValue(colorEditProperty, value, !committing);
+        if (committing)
+            m_shell.setStatus("Picked " + value + " for " + colorEditProperty);
+    });
 }
 
-void InspectorPanel::openColorPicker(const InspectorProperty& property, float worldX, float worldY) {
-    ensureColorPopup();
-    if (!colorPopup)
+void InspectorPanel::openColorPicker(const InspectorProperty& property, const Math::Rect& swatchWorldBounds) {
+    ensureColorPicker();
+    if (!colorPicker)
         return;
     colorEditProperty = property.name;
-    colorEditAlpha = parseColorValue(property.value).w;
     const Vector4 current = parseColorValue(property.value);
-
-    // 重建弹窗内容：预设两行 + 当前色预览 + 最近使用行（只清内容容器）
-    colorPopupConnections.clear();
-    colorPopupContent->m_children.clear();
-    auto backdrop = MRColor::create();
-    backdrop->setColor(Vector4(0.13f, 0.15f, 0.19f, 0.98f));
-    backdrop->setRounding(6.0f);
-    backdrop->getTransform()->setSize(248.0f, 208.0f);
-    colorPopupContent->addChild(backdrop);
-    const auto pick = [this](const Vector4& color) {
-        const std::string value = colorValue(color, colorEditAlpha);
-        applyValue(colorEditProperty, value, false);
-        pushRecentColor(value);
-        colorPopup->hide();
-        m_shell.setStatus("Picked " + value);
-    };
-    auto addSwatch = [this, &pick](const Vector4& color, float x, float y) {
-        auto swatch = MRColor::create();
-        swatch->setColor(color);
-        swatch->setRounding(3.0f);
-        swatch->getTransform()->setPosition(x, y, 0.0f);
-        swatch->getTransform()->setSize(24.0f, 24.0f);
-        if (auto interaction = swatch->getComponent<Interaction>()) {
-            colorPopupConnections.emplace_back(interaction->addEventListener(TOUCH_EVENT_TYPE_RELEASE, [pick, color](TouchEvent&) { pick(color); }));
-        }
-        colorPopupContent->addChild(swatch);
-    };
-    const auto& palette = colorPalette();
-    for (size_t index = 0; index < 16; ++index)
-        addSwatch(palette[index], 10.0f + static_cast<float>(index % 8) * 29.0f, 8.0f + static_cast<float>(index / 8) * 29.0f);
-
-    auto preview = MRColor::create();
-    preview->setColor(current);
-    preview->setRounding(3.0f);
-    preview->getTransform()->setPosition(10.0f, 68.0f, 0.0f);
-    preview->getTransform()->setSize(24.0f, 24.0f);
-    colorPopupContent->addChild(preview);
-    auto caption = std::make_shared<MRLabel>();
-    caption->setText(L"Current / Recent", "default");
-    caption->setFontSize(12.0f);
-    caption->setFontColor(0.70f, 0.74f, 0.80f, 1.0f);
-    caption->setAlign(HorizontalAlignment::LEFT, VerticalAlignment::CENTER);
-    caption->getTransform()->setPosition(42.0f, 68.0f, 0.0f);
-    caption->getTransform()->setSize(160.0f, 24.0f);
-    colorPopupContent->addChild(caption);
-    for (size_t index = 0; index < recentColors.size() && index < 8; ++index)
-        addSwatch(parseColorValue(recentColors[index]), 10.0f + static_cast<float>(index) * 29.0f, 98.0f);
-
-    // 定位：世界坐标换算 shellRoot 局部系（左上原点），向左展开并夹在窗口内
-    const Math::Rect rootBounds = m_shell.m_shellRoot->getWorldSpaceAABB();
-    float localX = worldX - rootBounds.Min.x - 248.0f;
-    float localY = rootBounds.Max.y - worldY;
-    localX = std::clamp(localX, 4.0f, std::max(4.0f, rootBounds.GetWidth() - 252.0f));
-    localY = std::clamp(localY, 4.0f, std::max(4.0f, rootBounds.GetHeight() - 212.0f));
-    colorPopup->getTransform()->setSize(248.0f, 208.0f);
-    colorPopup->popup(localX, localY);
+    // 进入编辑时的颜色作为"旧颜色"：预览区下半部分显示，点击可恢复
+    colorPicker->picker()->setPreviousColor(current);
+    colorPicker->picker()->setColor(current);
+    colorPicker->showBelow(swatchWorldBounds);
     m_shell.setStatus("Pick a color for " + property.displayName);
 }
 
