@@ -118,6 +118,9 @@ const std::vector<PropertyDescriptor>* typeTable(const std::string& nodeType) {
         {"color", "Color", "Color(1.0, 1.0, 1.0, 1.0)", "Properties", "Color", true},
         {"rounding", "number", "0", "Properties", "Corner Radius", true, true, 0.0f, 50.0f, 1.0f},
     };
+    static const std::vector<PropertyDescriptor> colorPicker = {
+        {"color", "Color", "Color(1.0, 1.0, 1.0, 1.0)", "Properties", "Color", true},
+    };
     static const std::vector<PropertyDescriptor> boxSpacing = {
         {"spacing", "number", "0", "Properties", "Spacing", true, true, 0.0f, 100.0f, 1.0f},
     };
@@ -184,6 +187,8 @@ const std::vector<PropertyDescriptor>* typeTable(const std::string& nodeType) {
         return &colorRect;
     if (nodeType == "MRHSeparator" || nodeType == "MRVSeparator")
         return &colorRect;
+    if (nodeType == "MRColorPicker")
+        return &colorPicker;
     if (nodeType == "HBoxContainer" || nodeType == "VBoxContainer")
         return &boxSpacing;
     if (nodeType == "GridContainer")

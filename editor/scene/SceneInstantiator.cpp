@@ -24,6 +24,7 @@
 #include "morrow/elements/MRCheckBox.h"
 #include "morrow/elements/MRCheckButton.h"
 #include "morrow/elements/MRColor.h"
+#include "morrow/elements/MRColorPicker.h"
 #include "morrow/elements/MRFlowingLight.h"
 #include "morrow/elements/MRFrameAnimation.h"
 #include "morrow/elements/MRGearsIris.h"
@@ -234,6 +235,8 @@ std::shared_ptr<morrow::Widget> createNode(const morrow::editor::SceneNodeRecord
         return morrow::MRColor::create();
     if (record.type == "MRNinePatch")
         return morrow::MRNinePatch::create();
+    if (record.type == "MRColorPicker")
+        return morrow::MRColorPicker::create();
     if (record.type == "MRCheckBox")
         return morrow::MRCheckBox::create();
     if (record.type == "MRCheckButton")
@@ -888,6 +891,18 @@ bool applyProperty(const morrow::editor::SceneNodeRecord& record, const std::sha
                 return false;
             }
             scrollContainer->setScrollStep(step);
+            return true;
+        }
+    }
+
+    if (auto colorPicker = std::dynamic_pointer_cast<morrow::MRColorPicker>(widget)) {
+        if (key == "color") {
+            Vector4 color;
+            if (!parseColorInto(value, color)) {
+                error = "property 'color' must be Color(r, g, b, a)";
+                return false;
+            }
+            colorPicker->setColor(color);
             return true;
         }
     }

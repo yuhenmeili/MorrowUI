@@ -52,6 +52,8 @@ NodeTypeCatalog::NodeTypeCatalog() {
     add("MRLabel", "Label", "Basic Controls", "A text display control.", {{"font_size", "22"}, {"size", "Vector2(180.0, 40.0)"}, {"text", "Label"}});
     add("MRImage", "Image", "Basic Controls", "A rectangular image control.", {{"size", "Vector2(180.0, 120.0)"}, {"texture_asset", ""}});
     add("MRColor", "Color Rect", "Basic Controls", "A solid-color rectangular control.");
+    add("MRColorPicker", "Color Picker", "Basic Controls", "A color picker panel (SV area, channel sliders, HEX input, presets).",
+        {{"size", "Vector2(600.0, 304.0)"}});
     add("MRNinePatch", "Nine Patch Image", "Basic Controls", "A stretchable image with fixed corners (nine-slice).",
         {{"texture_asset", ""}, {"inset", "12"}});
 
