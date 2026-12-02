@@ -66,6 +66,13 @@ public:
     void handlePointer(const TouchEvent& event);
 
 private:
+    /// 右下角状态栏（缩放百分比 + 指针处画布坐标）：懒创建，随 pan/zoom 刷新文案与位置。
+    void ensureStatusLabels();
+
+    void refreshStatusLabels();
+
+    void updateCursorLabel(float canvasX, float canvasY);
+
     friend class EditorShell;
     friend class ToolbarPanel;
     friend class CommandPalette;
@@ -107,6 +114,11 @@ private:
     std::vector<std::shared_ptr<morrow::MRLabel>> rulerLabels;
     /// 多选对齐/分布按钮（挂在 panel 顶栏，选中 ≥2 时可见）。
     std::vector<std::shared_ptr<morrow::MRButton>> alignButtons;
+    /// 右下角状态栏：缩放百分比 / 指针画布坐标（文案缓存避免每帧重排文字）。
+    std::shared_ptr<morrow::MRLabel> zoomLabel;
+    std::shared_ptr<morrow::MRLabel> cursorLabel;
+    std::string zoomText;
+    std::string cursorText;
     /// 吸附开关/步长按钮（EditorShell 创建于顶栏第二行，文案由 shell 维护）。
     std::shared_ptr<morrow::MRButton> snapButton;
     std::shared_ptr<morrow::MRButton> stepButton;

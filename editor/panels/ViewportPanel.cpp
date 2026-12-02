@@ -836,6 +836,57 @@ void ViewportPanel::refreshGuides() {
     }
 
     rebuildRulers();
+    refreshStatusLabels();
+}
+
+void ViewportPanel::ensureStatusLabels() {
+    if (zoomLabel || !panel)
+        return;
+    const auto make = [](const char* text) {
+        auto label = std::make_shared<MRLabel>();
+        const std::string initial(text);
+        label->setText(std::wstring(initial.begin(), initial.end()), "default");
+        label->setFontSize(11.0f);
+        label->setFontColor(0.62f, 0.68f, 0.76f, 1.0f);
+        label->setAlign(HorizontalAlignment::RIGHT, VerticalAlignment::CENTER);
+        // 叠在画布叠加（网格 8 / 选中框 10 / 安全区 12）之上，无 Interaction 不拦截点击
+        label->setDisplayLayer(15);
+        return label;
+    };
+    zoomLabel = make("Zoom: 100%");
+    cursorLabel = make("");
+    zoomText = "Zoom: 100%";
+    panel->addChild(zoomLabel);
+    panel->addChild(cursorLabel);
+}
+
+void ViewportPanel::refreshStatusLabels() {
+    ensureStatusLabels();
+    if (!cursorLabel)
+        return;
+    // 贴在视口画布区右下角；面板极矮时退到标尺条下沿
+    const float labelY = std::max(kViewportTopInset, height - 20.0f);
+    cursorLabel->getTransform()->setPosition(std::max(kRulerThickness, width - 150.0f), labelY, 0.0f);
+    cursorLabel->getTransform()->setSize(142.0f, 16.0f);
+    zoomLabel->getTransform()->setPosition(std::max(kRulerThickness, width - 276.0f), labelY, 0.0f);
+    zoomLabel->getTransform()->setSize(118.0f, 16.0f);
+    const std::string text = "Zoom: " + std::to_string(static_cast<int>(std::lround(zoom * 100.0f))) + "%";
+    if (text == zoomText)
+        return;
+    zoomText = text;
+    zoomLabel->setText(std::wstring(text.begin(), text.end()), "default");
+}
+
+void ViewportPanel::updateCursorLabel(float canvasX, float canvasY) {
+    if (!cursorLabel)
+        return;
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "(%d, %d)", static_cast<int>(std::lround(canvasX)), static_cast<int>(std::lround(canvasY)));
+    if (cursorText == buffer)
+        return;
+    cursorText = buffer;
+    const std::string text(buffer);
+    cursorLabel->setText(std::wstring(text.begin(), text.end()), "default");
 }
 
 void ViewportPanel::rebuildRulers() {
@@ -1017,6 +1068,9 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
     const float panelY = y - event.positionY;
     const float canvasX = (panelX - panX) / zoom;
     const float canvasY = (panelY - kViewportTopInset - panY) / zoom;
+    // 指针在画布区内移动时刷新右下角坐标（文案缓存，无变化不重排）
+    if (panelX >= 0.0f && panelY >= kViewportTopInset && panelX <= width && panelY <= height)
+        updateCursorLabel(canvasX, canvasY);
 
     // ---- 参考线交互（从标尺拖出新线 / 拖动已有线；拖回标尺区删除） ----
     if (event.eventType == TOUCH_EVENT_TYPE_TOUCH && event.button == TOUCH_MOUSE_BUTTON_LEFT && panelX >= 0.0f && panelY >= kViewportTopInset - kRulerThickness &&
