@@ -100,7 +100,9 @@ SceneEditorModel::SceneEditorModel(SceneDocument& document) : m_document(documen
 
 void SceneEditorModel::appendTree(const SceneNodeRecord& node, int depth, std::vector<SceneTreeItem>& result) const {
     const auto locked = node.properties.find("locked");
-    result.push_back({node.id, node.parentId, node.name, node.type, depth, locked != node.properties.end() && locked->second == "true"});
+    const auto visible = node.properties.find("visible");
+    result.push_back({node.id, node.parentId, node.name, node.type, depth, locked != node.properties.end() && locked->second == "true",
+                      visible == node.properties.end() || visible->second != "false"});
     for (const auto& child : m_document.nodes()) {
         if (child.parentId == node.id)
             appendTree(child, depth + 1, result);

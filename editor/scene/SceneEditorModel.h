@@ -14,6 +14,7 @@ struct SceneTreeItem {
     std::string type;
     int depth = 0;
     bool locked = false;
+    bool visible = true;
 };
 
 struct InspectorProperty {
