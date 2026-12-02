@@ -157,6 +157,18 @@ void CreateNodeDialog::showForParent(const std::string& parentId, const std::str
     m_descriptionLabel->setText(L"Select a node type to see its description.", "default");
     m_createButton->setEnabled(false);
     rebuildTypes();
+    // 记住上次分类：只展开上次用过的分类并预选上次创建的类型，其余分类折叠
+    if (!m_lastCategory.empty()) {
+        for (const auto& [name, id] : m_categoryTreeIds)
+            m_typeTree->setExpanded(id, name == m_lastCategory);
+        for (const auto& [id, type] : m_typeByTreeId) {
+            if (type != m_lastType)
+                continue;
+            m_typeTree->selectNode(id, false);
+            selectType(m_lastType);
+            break;
+        }
+    }
     m_open = true;
     setVisible(true);
     requestRender("show create node dialog");
@@ -218,17 +230,17 @@ void CreateNodeDialog::rebuildTypes() {
         return;
     m_typeTree->clear();
     m_typeByTreeId.clear();
-    std::map<std::string, int> categories;
+    m_categoryTreeIds.clear();
     int categoryId = 1000;
     int typeId = 1;
     for (const auto* descriptor : m_catalog.filter(m_filter)) {
         if (!descriptor)
             continue;
-        auto category = categories.find(descriptor->category);
-        if (category == categories.end()) {
+        auto category = m_categoryTreeIds.find(descriptor->category);
+        if (category == m_categoryTreeIds.end()) {
             const int id = categoryId++;
             m_typeTree->addNode(id, wide(descriptor->category), -1, true, false);
-            category = categories.emplace(descriptor->category, id).first;
+            category = m_categoryTreeIds.emplace(descriptor->category, id).first;
         }
         const int id = typeId++;
         m_typeTree->addNode(id, wide(descriptor->displayName + "  [" + descriptor->type + "]"), category->second, false, true);
@@ -249,6 +261,8 @@ void CreateNodeDialog::confirm() {
     const auto* descriptor = m_catalog.find(m_selectedType);
     if (!descriptor)
         return;
+    m_lastCategory = descriptor->category;
+    m_lastType = descriptor->type;
     m_events.onConfirmed.notify(*this, *descriptor, m_parentId);
     hideDialog();
 }

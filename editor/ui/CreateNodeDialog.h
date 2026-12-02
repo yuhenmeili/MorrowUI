@@ -68,6 +68,10 @@ private:
     Observable<BaseButton&>::Connection m_createConnection;
     Observable<BaseButton&>::Connection m_cancelConnection;
     std::map<int, std::string> m_typeByTreeId;
+    std::map<std::string, int> m_categoryTreeIds;
+    /// 上次创建的类型及其分类（会话内记忆）：再次打开时只展开该分类并选中该类型。
+    std::string m_lastCategory;
+    std::string m_lastType;
     std::string m_filter;
     std::string m_parentId;
     std::string m_parentName;
