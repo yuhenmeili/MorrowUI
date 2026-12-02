@@ -832,6 +832,8 @@ void EditorShell::buildLayout() {
         [this](const std::string& status) { setStatus(status); },
         [this]() { m_assetsPanel->importAssets(); },
         [this](const ProjectFileEntry& entry) { m_inspector->inspectAsset(entry); });
+    // 双击 .scene：作为页签打开（已打开则切换过去）
+    m_assetsPanel->view->setActivateCallback([this](const ProjectFileEntry& entry) { openScene(m_fileSystem.projectRoot() / entry.relativePath); });
     m_viewport->previewRoot = makePanel(0.0f, 68.0f, 740.0f, 502.0f);
     m_viewport->previewRoot->setWidgetName("PreviewRoot");
 

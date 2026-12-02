@@ -1,6 +1,7 @@
 #ifndef MORROW_EDITOR_FILE_SYSTEM_PANEL_H
 #define MORROW_EDITOR_FILE_SYSTEM_PANEL_H
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -42,6 +43,11 @@ public:
         m_contextMenuCallback = std::move(callback);
     }
 
+    /// 双击 .scene 文件时的回调（宿主负责打开为页签）。
+    void setActivateCallback(std::function<void(const ProjectFileEntry&)> callback) {
+        m_activateCallback = std::move(callback);
+    }
+
     const std::filesystem::path& currentDirectory() const {
         return m_currentDirectory;
     }
@@ -71,6 +77,12 @@ private:
 
     void handleGridClick(int id, uint32_t modifiers);
 
+    /// 记录一次点击；同一项 400ms 内再次点击视为双击（返回 true）。
+    bool noteClick(int id);
+
+    /// 双击激活：.scene 文件通知宿主打开。
+    void activate(const ProjectFileEntry& entry);
+
     void cycleSort();
 
     void toggleView();
@@ -88,6 +100,9 @@ private:
     std::function<void()> m_assetChangeCallback;
     std::function<void(const ProjectFileEntry&)> m_selectionCallback;
     std::function<void(const ProjectFileEntry*, float, float)> m_contextMenuCallback;
+    std::function<void(const ProjectFileEntry&)> m_activateCallback;
+    int m_lastClickId = -1;
+    std::chrono::steady_clock::time_point m_lastClickTime{};
     std::shared_ptr<MRLabel> m_titleLabel;
     std::shared_ptr<MRButton> m_refreshButton;
     std::shared_ptr<MRButton> m_sortButton;
