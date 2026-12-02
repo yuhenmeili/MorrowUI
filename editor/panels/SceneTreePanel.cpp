@@ -196,7 +196,8 @@ void SceneTreePanel::toggleVisibility(const std::string& nodeId, bool visible) {
         m_shell.setStatus(error);
         return;
     }
-    m_shell.m_viewport->rebuildRuntime();
+    // 单节点同步即可（visible 直写运行时 Widget），无需整树重建
+    m_shell.m_viewport->syncRuntimeNode(nodeId, false);
     m_shell.m_viewport->refreshSelectionOverlay();
     refresh();
     m_shell.m_inspector->refresh();
