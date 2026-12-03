@@ -58,7 +58,7 @@
 | 5 | 锚点与自适应布局 | anchors/margins/pivot/grow 全套缺失(最大结构差距) | **P0(分阶段)** | 20~30 人日 | ✅ 主体已实施(A 运行时 + B 编辑器 + C 可视化;grow 方向未做) |
 | 6 | 节点属性覆盖面 | 45+ 控件只有 3 个能在编辑器改自有属性 | **P1** | 10~15 人日 | ✅ 已实施(17 类控件 50+ 属性;特效组件参数未覆盖) |
 | 7 | 多选对齐/分布 | 对齐左右上下/居中、等距分布工具栏 | P1 | 2~3 人日 | ✅ 已实施 |
-| 8 | 多场景/实例化 | 多文档 Tab、场景嵌套实例化(instance 子场景) | P1 | 8~12 人日 | ✅ 已实施(实例化 + Godot 式场景页签:Open/页签"+"/FileSystem 双击打开、脏标记、关闭确认) |
+| 8 | 多场景/实例化 | 多文档 Tab、场景嵌套实例化(instance 子场景) | P1 | 8~12 人日 | ✅ 已实施(实例化 + Godot 式场景页签:Open/页签"+"/FileSystem 双击打开、脏标记、关闭确认;2026-12-03 新建场景改为未落盘页签 + Ctrl+S 系统原生"另存为"对话框) |
 | 9 | 主题与样式 | Theme/StyleBox/九宫格/覆盖体系缺失 | P1 | 15~20 人日 | ✅ 已实施(.theme 主题+基类继承+MRNinePatch 九宫格;独立 StyleBox 资源体系暂缓) |
 | 10 | 动画时间线 | 无关键帧/时间线/dope sheet(库已有 Tween) | P1 | 20~30 人日 | ◐ 一期已实施(轨道/键帧/播放头/实时预览/运行时播放;曲线/事件轨/easing 待做) |
 | 11 | 分辨率/安全区预览 | 设备预设、安全区叠加、横竖屏(车机刚需) | P1 | 4~6 人日 | ✅ 已实施(6 预设含横竖屏;安全区为固定百分比红条,自定义配置待做) |
@@ -143,7 +143,8 @@
 
 | Godot 行为 | MorrowUI 现状 | 差距与建议 |
 |---|---|---|
-| 多场景多 Tab 编辑、最近文件 | ~~单场景单文档,`--scene` 参数指定~~ ✅ 视口顶栏场景页签(2026-12-03):工具栏 Open / 页签"+" 选场景,FileSystem 双击 .scene;会话按路径缓存含撤销历史,脏标记 + 关闭二次确认 |
+| 多场景多 Tab 编辑、最近文件 | ~~单场景单文档,`--scene` 参数指定~~ ✅ 视口顶栏场景页签(2026-12-03):工具栏 Open / 页签"+" 选场景,FileSystem 双击 .scene;会话缓存含撤销历史,脏标记 + 关闭二次确认 | 最近文件菜单未做 |
+| 新建场景 = 未保存场景,Ctrl+S 弹"另存为"选目录与文件名 | ~~"+" 直接落盘为 `NewSceneN.scene`,Ctrl+S 静默覆写~~ ✅ 2026-12-03:新场景为页签 `(unsaved) *`,Ctrl+S 弹 **Windows 原生保存对话框**(IFileSaveDialog);Ctrl+Shift+S / 命令面板 "Save Scene As..." 另存为 | — |
 | 场景实例化:instance 子场景为节点,引用而非拷贝 | 无(只有平铺节点树) | `.scene` 已有 `external_resource`,可扩展 `instance_node path="xxx.scene"`;实例节点只读、可"打散"(detach 为副本);编辑器打开子场景新 Tab。这是做大型 UI(多页面复用)的必要能力 |
 | 远程树(Debugger→Remote,运行时检视) | 无 | P2,见 5.14 |
 | 场景树过滤、批量折叠/展开 | 无 | 小改进,顺手做 |
@@ -342,6 +343,18 @@ Godot 运行时可在 Debugger 检视远程场景树并修改属性。MorrowUI �
 - **工具栏 / 场景标题栏微调**(`a4a4c39`、`71a9e33`,2026-12-03 用户要求):工具栏去掉 MorrowEditor 文本、按钮从左边缘起排列;场景树标题栏 "+" 改为**新建空场景并切换过去**(文件落在当前场景同目录,`NewScene.scene`/`NewScene2.scene`…,仅一个以文件名命名的 SceneNode3D 根节点,打开后选中根节点),新增节点仍走节点右键菜单 "Add Child Node..."。
 - 验证:MSYS2 clang64 全量构建 + `DebugDemo --frames 30 --report-json` 基准不变;GUI 以真实输入驱动 MorrowEditor(项目副本)逐项截图核对。
 - 实施中规避的坑:①Inspector schema 签名若计入"值是否偏离默认",首次改值会在拖动途中重建面板、销毁正在交互的滑块——偏离状态不能进签名;②编辑器文本输入走平台焦点派发,`MRLineEdit` 自带 CHARACTER/KEY_DOWN 处理,弹出层内的输入框只要可见即可直接输入。
+
+### 2026-12-03 新建场景 / 另存为实施记录(dev 分支,逐功能提交)
+
+用户诉求:新建场景后 Ctrl+S 应像 Godot 一样弹出保存对话框选位置,并可自定义场景名(原实现"+"直接落盘为 `NewSceneN.scene`,Ctrl+S 静默覆写,名字不可控)。
+
+- **流程对齐 Godot**:场景树标题栏 "+" 新建场景**不再落盘**——会话无路径(`EditorSession::createUntitled`,恒为脏),页签显示 `(unsaved) *`;Ctrl+S / 工具栏 Save / 命令面板 / 运行前自动保存统一收口到 `EditorShell::saveCurrentScene`:无路径或 saveAs = true 时弹系统对话框选位置与文件名,否则静默写盘;Ctrl+Shift+S 与命令面板 "Save Scene As..." 为另存为。运行前自动保存沿用(Build & Run 遇到未保存场景先另存,取消则不运行)。
+- **系统原生对话框**(`editor/platform/NativeFileDialog`):Windows `IFileSaveDialog`(`FOS_OVERWRITEPROMPT` 覆盖确认、`.scene` 默认扩展名与类型过滤、`FOS_NOCHANGEDIR` 不改进程 CWD),以编辑器窗口为 owner 模态弹出(嵌套消息循环阻塞帧循环,关闭后恢复;按钮 click 在指针抬起时触发、GLFW 失焦自动释放按键状态,故在点击/快捷键回调里直接弹是安全的)。起始目录 = 上次保存目录 → 当前场景目录 → 任一已落盘场景目录 → 项目根;预填名 = 已落盘场景的当前文件名 / 新场景已改名的根节点名。
+- **引擎**:`Window::nativeHandle()`(公共门面,`PlatformWindow::nativeOsWindowHandle` 虚接口;WGL 返回 `glfwGetWin32Window` 的 HWND,QNX/EGL 暂返回 nullptr)——公共头只透出 `void*`,不触及 GL 门禁。
+- **另存为语义**(`EditorSession::saveAs`):写盘后切换会话路径、清除脏标记、更新文档来源路径(`SceneDocument::setSourcePath`,子场景实例相对路径按新位置解析)。扩展名规整为 `.scene`,若因此指向对话框未确认过的已有文件再补一次覆盖确认;目标已被别的页签打开时——对方有未保存修改则拒绝,干净则保存后丢弃其页签(避免同一路径两个页签);首次保存时根节点仍是默认名 `Node` 则改为文件名(Godot 语义,用户改过名则保留)。
+- **页签缓存改为按会话索引**:`m_openScenes` 持 `shared_ptr<EditorSession>`,页签/关闭回调弱引用会话——未保存场景没有路径可做键,另存为改路径后也无需同步任何键;`openScene` 去掉 upsert 分支,初始场景路径改在构造时规范化(会话持有关键路径,FileSystem 双击不会开出重复页签)。
+- 验证:MSYS2 clang64 全量构建 + `DebugDemo --frames 30 --report-json` 基准不变 + QNX 交叉编译(`--target morrow`)通过;GUI 实机(`run.ps1` 驱动项目副本):"+" 新建 → 页签 `(unsaved) *`、根节点 `Node` → 工具栏 Save 弹出系统对话框(起始目录 = 当前场景目录) → 填名保存 → 页签改名、根节点随文件名改名、FileSystem 条目 +1、落盘内容正确;取消 → 页签保持未保存。Ctrl+S / Ctrl+Shift+S 按键路径与命令面板、运行前自动保存由用户手工验证(测试脚本投递不了 Ctrl 组合键)。
+- 已知边界:关闭脏页签仍是"再点一次确认"(未做 Godot 式 保存/丢弃/取消 对话框,现已有原生对话框基础设施可顺手补);未保存场景内的子场景实例按 CWD 解析相对路径(落盘后按新目录);Ctrl+N 未绑定(键码表无 N 键)。
 
 依赖链:属性描述符表(阶段一)→ 属性覆盖面(阶段三)与关键帧化(阶段五)都靠它;锚点(阶段二)→ 分辨率预览(阶段二)与主题覆盖(阶段四)都受它约束;实例化(阶段四)建议在主题之前或并行,大型项目早受益。
 

@@ -59,4 +59,8 @@ void Window::requestRender(const char* reason) {
     m_impl->requestRender(reason);
 }
 
+void* Window::nativeHandle() const {
+    return m_impl->nativeOsWindowHandle();
+}
+
 } // namespace morrow

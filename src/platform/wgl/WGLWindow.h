@@ -47,6 +47,9 @@ public:
         return m_window;
     }
 
+    /// 系统原生窗口句柄（HWND），供宿主给系统对话框做 owner。
+    void* nativeOsWindowHandle() const override;
+
 private:
     static void window_size_callback(GLFWwindow* window, int width, int height);
 

@@ -176,11 +176,8 @@ void CommandPalette::refreshEntries() {
 std::vector<CommandPalette::Entry> CommandPalette::collectEntries() const {
     std::vector<Entry> entries;
     const auto add = [&entries](const wchar_t* label, std::function<void()> action) { entries.push_back({label, std::move(action)}); };
-    add(L"Save Scene", [this] {
-        std::string error;
-        if (!m_shell.m_session->save(error))
-            m_shell.setStatus(error);
-    });
+    add(L"Save Scene", [this] { m_shell.saveCurrentScene(false); });
+    add(L"Save Scene As...", [this] { m_shell.saveCurrentScene(true); });
     add(L"Undo", [this] {
         std::string error;
         if (m_shell.m_session->undo(error)) {

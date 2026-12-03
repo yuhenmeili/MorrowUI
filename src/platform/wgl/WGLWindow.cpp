@@ -10,6 +10,14 @@
 #include "morrow/base/Transform.h"
 #include "morrow/utils/Log.h"
 
+// 系统原生句柄访问器（glfwGetWin32Window）：仅为实现层翻译单元引入 Win32 头，
+// 公共面只透出 void*（Window::nativeHandle）。
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include "GLFW/glfw3native.h"
+
 namespace morrow {
 WGLWindow::WGLWindow(const WindowInfo& info) {
     m_displayId = info.displayId;
@@ -167,6 +175,10 @@ std::string WGLWindow::clipboardText() const {
         return {};
     const char* text = glfwGetClipboardString(m_window);
     return text ? std::string(text) : std::string{};
+}
+
+void* WGLWindow::nativeOsWindowHandle() const {
+    return m_window ? glfwGetWin32Window(m_window) : nullptr;
 }
 
 void WGLWindow::window_size_callback(GLFWwindow* window, int width, int height) {

@@ -575,6 +575,10 @@ const std::filesystem::path& SceneDocument::sourcePath() const {
     return m_sourcePath;
 }
 
+void SceneDocument::setSourcePath(const std::filesystem::path& path) {
+    m_sourcePath = path;
+}
+
 bool SceneDocument::isLayoutContainerType(const std::string& nodeType) {
     static const std::array<std::string_view, 8> containers = {
         "HBoxContainer", "VBoxContainer", "GridContainer", "CenterContainer", "MarginContainer", "MRSplitContainer", "MRTabContainer", "MRScrollContainer",

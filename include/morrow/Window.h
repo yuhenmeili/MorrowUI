@@ -67,6 +67,10 @@ public:
     /// 渲染模式下使用）。
     void requestRender(const char* reason = nullptr);
 
+    /// 原生窗口句柄（宿主接系统能力时做 owner，如系统文件对话框）：
+    /// Windows 为 HWND，QNX/EGL 平台暂未接入返回 nullptr。
+    [[nodiscard]] void* nativeHandle() const;
+
 private:
     friend class Engine;
 

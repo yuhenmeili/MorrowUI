@@ -1,6 +1,7 @@
 #include "EditorShell.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <codecvt>
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include "morrow/elements/MROptionButton.h"
 #include "layout/EditorLayoutController.h"
 #include "assets/AssetTypeCatalog.h"
+#include "platform/NativeFileDialog.h"
 #include "panels/AssetBrowserPanel.h"
 #include "panels/AnimationPanel.h"
 #include "scene/SceneDocument.h"
@@ -79,6 +81,16 @@ std::string narrow(const std::wstring& text) {
     }
 }
 
+std::string lowercaseAscii(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return text;
+}
+
+/// 页签/状态栏里的场景显示名：未落盘的新场景为 "(unsaved)"，否则为文件名。
+std::string sceneDisplayName(const morrow::editor::EditorSession& session) {
+    return session.isUntitled() ? std::string("(unsaved)") : session.scenePath().filename().u8string();
+}
+
 /// 解析 "VectorN(a, b, ...)" 形态的属性值。
 bool parseVectorValue(const std::string& value, const char* type, std::vector<float>& components) {
     const std::string prefix = std::string(type) + "(";
@@ -126,8 +138,13 @@ EditorShell::EditorShell(const std::shared_ptr<Scene2D>& root, const std::shared
     m_inspector(std::make_unique<InspectorPanel>(*this)), m_sceneTree(std::make_unique<SceneTreePanel>(*this)), m_viewport(std::make_unique<ViewportPanel>(*this)),
     m_toolbar(std::make_unique<ToolbarPanel>(*this)), m_assetsPanel(std::make_unique<AssetBrowserPanel>(*this)), m_output(std::make_unique<OutputPanel>(*this)),
     m_build(std::make_unique<BuildPanel>(*this)), m_animation(std::make_unique<AnimationPanel>(*this)), m_layout(std::make_unique<EditorLayoutController>(*this)),
-    m_session(std::make_shared<EditorSession>(m_scenePath)),
     m_dockLayoutPath(m_projectPath.parent_path() / ".morrow" / "editor.layout") {
+    // 初始场景路径统一规范化（与 openScene 的 key 同形态），会话据此持有关键路径
+    std::error_code normalizeError;
+    const auto normalizedScene = std::filesystem::weakly_canonical(m_scenePath, normalizeError);
+    if (!normalizeError)
+        m_scenePath = normalizedScene;
+    m_session = std::make_shared<EditorSession>(m_scenePath);
     m_selectionChangedConnection = m_events.onSelectionChanged.connect([this](const SelectionState& selection) {
         m_selectedNodeId = selection.nodeIds.empty() ? std::string{} : selection.nodeIds.back();
         m_viewport->refreshSelectionOverlay();
@@ -256,9 +273,11 @@ void EditorShell::editClearGuides() {
     setStatus("Cleared all guides");
 }
 
-void EditorShell::activateScene(const std::filesystem::path& key, const std::shared_ptr<EditorSession>& session) {
+void EditorShell::activateScene(const std::shared_ptr<EditorSession>& session) {
+    if (session == m_session)
+        return;
     m_session = session;
-    m_scenePath = key;
+    m_scenePath = session->scenePath();
     m_selectedNodeId.clear();
     m_lastNotifiedSelection.clear();
     m_inspector->clearAsset();
@@ -273,101 +292,167 @@ void EditorShell::openScene(const std::filesystem::path& scenePath) {
     std::error_code normalizeError;
     const auto normalized = std::filesystem::weakly_canonical(scenePath, normalizeError);
     const auto key = normalizeError ? scenePath.lexically_normal() : normalized;
-    // 当前会话入缓存（含撤销历史），目标会话优先复用
-    const auto upsertCurrent = [this]() {
-        const auto existing = std::find_if(m_openScenes.begin(), m_openScenes.end(), [this](const auto& entry) { return entry.first == m_scenePath; });
-        if (existing != m_openScenes.end())
-            existing->second = m_session;
-        else
-            m_openScenes.emplace_back(m_scenePath, m_session);
-    };
-    upsertCurrent();
-    if (key == m_scenePath) {
-        refreshSceneTabs();
-        return;
-    }
-    std::shared_ptr<EditorSession> session;
-    const auto cached = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&key](const auto& entry) { return entry.first == key; });
-    if (cached != m_openScenes.end()) {
-        session = cached->second;
-    } else {
-        session = std::make_shared<EditorSession>(key);
-        std::string error;
-        if (!session->load(error)) {
-            setStatus("Failed to open scene: " + error);
+    // 已打开的页签只切换（会话含撤销历史，切回不丢状态）
+    for (const auto& open : m_openScenes) {
+        if (open->scenePath() == key) {
+            activateScene(open);
             return;
         }
-        m_openScenes.emplace_back(key, session);
-        // 页签上限 24：淘汰最早的非当前、非脏会话（脏会话含未保存修改，不淘汰）
-        for (size_t index = 0; m_openScenes.size() > 24 && index < m_openScenes.size();) {
-            if (m_openScenes[index].second != session && !m_openScenes[index].second->isDirty())
-                m_openScenes.erase(m_openScenes.begin() + static_cast<long>(index));
-            else
-                ++index;
-        }
     }
-    activateScene(key, session);
+    auto session = std::make_shared<EditorSession>(key);
+    std::string error;
+    if (!session->load(error)) {
+        setStatus("Failed to open scene: " + error);
+        return;
+    }
+    m_openScenes.push_back(session);
+    // 页签上限 24：淘汰最早的非当前、非脏会话（脏会话含未保存修改，不淘汰）
+    for (size_t index = 0; m_openScenes.size() > 24 && index < m_openScenes.size();) {
+        if (m_openScenes[index] != session && !m_openScenes[index]->isDirty())
+            m_openScenes.erase(m_openScenes.begin() + static_cast<long>(index));
+        else
+            ++index;
+    }
+    activateScene(session);
     setStatus("Opened scene " + key.generic_string());
 }
 
 void EditorShell::createScene() {
-    // 新场景文件放在当前场景同目录：NewScene.scene、NewScene2.scene…（已存在则顺延）
-    const auto directory = m_scenePath.parent_path();
-    std::filesystem::path path;
-    for (int suffix = 1;; ++suffix) {
-        std::string name = "NewScene";
-        if (suffix > 1)
-            name += std::to_string(suffix);
-        path = directory / (name + ".scene");
-        if (!std::filesystem::exists(path))
-            break;
-    }
-    // 空场景 = 仅一个根节点（与 main.scene 同为 SceneNode3D），根节点以文件名命名
-    SceneDocument document;
-    SceneNodeRecord root;
-    root.id = "node_0001";
-    root.type = "SceneNode3D";
-    root.name = path.stem().string();
-    std::string error;
-    if (!document.addNode(root, error) || !document.saveToFile(path, error)) {
-        setStatus("Failed to create scene: " + error);
-        return;
-    }
-    // 新文件进 FileSystem 面板（场景列表菜单打开时也会现扫）
-    m_assetsPanel->refresh();
-    std::error_code normalizeError;
-    const auto key = std::filesystem::weakly_canonical(path, normalizeError);
-    openScene(path);
+    // Godot 语义：新场景先不落盘——页签显示 "(unsaved)"，Ctrl+S 时经系统"另存为"
+    // 对话框选位置与文件名（根节点仍是默认名时随文件名改名，见 saveSceneAs）
+    const auto session = EditorSession::createUntitled();
+    m_openScenes.push_back(session);
+    activateScene(session);
     // 选中新场景的根节点，Inspector 立即可用（与启动时选中根节点一致）
-    if (m_scenePath == (normalizeError ? path : key) && m_session->selectNode(root.id, false, error))
-        notifySelectionChanged();
-    setStatus("Created scene " + path.generic_string());
+    std::string error;
+    for (const auto& node : session->document().nodes()) {
+        if (node.parentId.empty() && session->selectNode(node.id, false, error)) {
+            notifySelectionChanged();
+            break;
+        }
+    }
+    setStatus("Created unsaved scene: press Ctrl+S to choose where to save it");
 }
 
-void EditorShell::closeScene(const std::filesystem::path& scenePath) {
-    const auto entry = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&scenePath](const auto& item) { return item.first == scenePath; });
+bool EditorShell::saveCurrentScene(bool saveAs) {
+    // 未落盘的新场景没有可写的路径：保存一律走"另存为"
+    if (saveAs || m_session->isUntitled())
+        return saveSceneAs();
+    std::string error;
+    if (!m_session->save(error)) {
+        setStatus(error);
+        return false;
+    }
+    setStatus("Saved scene " + m_scenePath.u8string());
+    return true;
+}
+
+bool EditorShell::saveSceneAs() {
+    const auto& session = m_session;
+    // 对话框起始目录：上次保存目录 → 本场景目录 → 任一已落盘场景的目录 → 项目根
+    std::filesystem::path directory = m_lastSaveDirectory;
+    if (directory.empty() && !session->isUntitled())
+        directory = session->scenePath().parent_path();
+    if (directory.empty()) {
+        for (const auto& open : m_openScenes) {
+            if (!open->isUntitled()) {
+                directory = open->scenePath().parent_path();
+                break;
+            }
+        }
+    }
+    if (directory.empty())
+        directory = m_project.projectRoot();
+    const SceneNodeRecord* root = nullptr;
+    for (const auto& node : session->document().nodes()) {
+        if (node.parentId.empty()) {
+            root = &node;
+            break;
+        }
+    }
+    // 预填文件名：已落盘的场景用当前文件名；新场景若已给根节点改过名，用根节点名
+    std::string suggestedName = session->isUntitled() ? std::string{} : session->scenePath().filename().u8string();
+    if (session->isUntitled() && root && root->name != EditorSession::kDefaultRootName)
+        suggestedName = root->name + ".scene";
+
+    void* ownerWindow = m_engine ? m_engine->getWindow()->nativeHandle() : nullptr;
+    std::filesystem::path chosen;
+    std::string error;
+    if (!showNativeSaveFileDialog(ownerWindow, directory, suggestedName, "MorrowUI Scene", "scene", chosen, error)) {
+        setStatus(error.empty() ? "Save As cancelled" : error);
+        return false;
+    }
+    // 扩展名规整为 .scene；若因此指向对话框未确认覆盖过的已有文件，补一次覆盖确认
+    std::filesystem::path target = chosen;
+    if (lowercaseAscii(target.extension().string()) != ".scene") {
+        target.replace_extension(".scene");
+        if (std::filesystem::exists(target) &&
+            !showNativeConfirmDialog(ownerWindow, "Save Scene As...", target.filename().u8string() + " already exists.\nReplace it?")) {
+            setStatus("Save As cancelled");
+            return false;
+        }
+    }
+    std::error_code normalizeError;
+    const auto normalized = std::filesystem::weakly_canonical(target, normalizeError);
+    const auto key = normalizeError ? target.lexically_normal() : normalized;
+
+    // 目标已被别的页签打开：那边有未保存修改则拒绝；干净则其磁盘内容即将被本次
+    // 保存覆盖，保存后丢弃该会话（需要时从磁盘重开）
+    std::shared_ptr<EditorSession> stale;
+    for (const auto& open : m_openScenes) {
+        if (open == session || open->scenePath() != key)
+            continue;
+        if (open->isDirty()) {
+            setStatus("Cannot save: " + key.filename().u8string() + " is open in another tab with unsaved changes");
+            return false;
+        }
+        stale = open;
+    }
+    // Godot 语义：首次保存时根节点若仍是默认名，则改为文件名（用户改过名则保留）
+    std::string renameNote;
+    if (session->isUntitled() && root && root->name == EditorSession::kDefaultRootName && !session->renameNode(root->id, key.stem().u8string(), error))
+        renameNote = " (root node not renamed: " + error + ")";
+    if (!session->saveAs(key, error)) {
+        setStatus("Failed to save scene: " + error);
+        return false;
+    }
+    if (stale)
+        m_openScenes.erase(std::find(m_openScenes.begin(), m_openScenes.end(), stale));
+    m_lastSaveDirectory = key.parent_path();
+    m_scenePath = key;
+    // 新文件进 FileSystem 面板；页签改名、根节点可能已改名
+    m_assetsPanel->refresh();
+    refreshSceneTabs();
+    m_sceneTree->refresh();
+    setStatus("Saved scene " + key.u8string() + renameNote);
+    return true;
+}
+
+void EditorShell::closeScene(const std::shared_ptr<EditorSession>& session) {
+    if (!session)
+        return;
+    const auto entry = std::find(m_openScenes.begin(), m_openScenes.end(), session);
     if (entry == m_openScenes.end())
         return;
     if (m_openScenes.size() <= 1) {
         setStatus("At least one scene must stay open");
         return;
     }
-    const auto tab = std::find_if(m_sceneTabs.begin(), m_sceneTabs.end(), [&scenePath](const SceneTab& item) { return item.path == scenePath; });
+    const auto tab = std::find_if(m_sceneTabs.begin(), m_sceneTabs.end(), [&session](const SceneTab& item) { return item.session == session; });
     // 脏场景首次点关闭只提示（再点一次才丢弃），避免误关丢修改
-    if (entry->second->isDirty() && (tab == m_sceneTabs.end() || !tab->discardArmed)) {
+    if (session->isDirty() && (tab == m_sceneTabs.end() || !tab->discardArmed)) {
         if (tab != m_sceneTabs.end())
             tab->discardArmed = true;
-        setStatus("Unsaved changes in " + scenePath.filename().generic_string() + ": click its x again to discard them, or Ctrl+S to save");
+        setStatus("Unsaved changes in " + sceneDisplayName(*session) + ": click its x again to discard them, or Ctrl+S to save");
         return;
     }
     const size_t index = static_cast<size_t>(entry - m_openScenes.begin());
-    const bool wasCurrent = entry->second == m_session;
-    const std::string name = scenePath.filename().generic_string();
+    const bool wasCurrent = session == m_session;
+    const std::string name = sceneDisplayName(*session);
     m_openScenes.erase(entry);
     if (wasCurrent) {
         // 关闭的是当前页：切到相邻页签（优先右侧，否则左侧）
-        const auto& next = m_openScenes[std::min(index, m_openScenes.size() - 1)];
-        activateScene(next.first, next.second);
+        activateScene(m_openScenes[std::min(index, m_openScenes.size() - 1)]);
     } else {
         refreshSceneTabs();
     }
@@ -387,12 +472,12 @@ void EditorShell::refreshSceneTabs() {
     const float panelWidth = m_viewport->panel->getTransform()->getSize().x;
     m_sceneTabsWidth = panelWidth;
     float x = 8.0f;
-    for (const auto& [path, session] : m_openScenes) {
+    for (const auto& session : m_openScenes) {
         SceneTab item;
-        item.path = path;
+        item.session = session;
         item.dirty = session->isDirty();
-        const bool active = path == m_scenePath;
-        const std::wstring name = wide(path.filename().generic_string());
+        const bool active = session == m_session;
+        const std::wstring name = wide(sceneDisplayName(*session));
         const float tabWidth = std::clamp(7.2f * static_cast<float>(name.size()) + (item.dirty ? 44.0f : 28.0f), 96.0f, 220.0f);
         const bool fits = x + tabWidth + 24.0f <= panelWidth - 8.0f;
         const Vector4 background = active ? Vector4(0.16f, 0.31f, 0.63f, 1.0f) : Vector4(0.13f, 0.15f, 0.19f, 1.0f);
@@ -408,7 +493,10 @@ void EditorShell::refreshSceneTabs() {
         item.tab->getTransform()->setPosition(x, kSceneTabY, 0.0f);
         item.tab->getTransform()->setSize(tabWidth, 22.0f);
         item.tab->setVisible(fits);
-        item.tabClick = item.tab->events().onClicked.connect([this, path](BaseButton&) { openScene(path); });
+        item.tabClick = item.tab->events().onClicked.connect([this, weak = std::weak_ptr<EditorSession>(session)](BaseButton&) {
+            if (const auto target = weak.lock())
+                activateScene(target);
+        });
         m_viewport->panel->addChild(item.tab);
 
         // 关闭钮：脏场景显示实心圆点（Godot 语义），保存后变回 x
@@ -423,7 +511,10 @@ void EditorShell::refreshSceneTabs() {
         item.close->getTransform()->setPosition(x + tabWidth + 2.0f, kSceneTabY, 0.0f);
         item.close->getTransform()->setSize(22.0f, 22.0f);
         item.close->setVisible(fits);
-        item.closeClick = item.close->events().onClicked.connect([this, path](BaseButton&) { closeScene(path); });
+        item.closeClick = item.close->events().onClicked.connect([this, weak = std::weak_ptr<EditorSession>(session)](BaseButton&) {
+            if (const auto target = weak.lock())
+                closeScene(target);
+        });
         m_viewport->panel->addChild(item.close);
 
         x += tabWidth + 28.0f;
@@ -445,10 +536,7 @@ void EditorShell::syncSceneTabs() {
         return;
     }
     for (const auto& item : m_sceneTabs) {
-        const auto entry = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&item](const auto& candidate) { return candidate.first == item.path; });
-        if (entry == m_openScenes.end())
-            continue;
-        if (entry->second->isDirty() != item.dirty) {
+        if (item.session && item.session->isDirty() != item.dirty) {
             refreshSceneTabs();
             return;
         }
@@ -496,7 +584,7 @@ void EditorShell::showSceneMenu(const std::shared_ptr<UIWidget>& anchor) {
 void EditorShell::printShortcuts() {
     static const char* lines[] = {
         "=== MorrowEditor Shortcuts ===",
-        "Ctrl+S      Save scene",
+        "Ctrl+S / Ctrl+Shift+S            Save scene / Save scene as...",
         "Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z   Undo / Redo",
         "Ctrl+C / Ctrl+X / Ctrl+V         Copy / Cut / Paste nodes",
         "Ctrl+D      Duplicate selection",
@@ -1594,19 +1682,17 @@ void EditorShell::handleKeyEvent(const TouchEvent& rawEvent) {
             return;
         }
     }
-    char command = 0;
-    if (key == TOUCH_KEY_S)
-        command = 's';
-    else if (key == TOUCH_KEY_Z)
-        command = 'z';
-    else if (key == TOUCH_KEY_Y)
-        command = 'y';
-    if (!command || !(mods & TOUCH_MODIFIER_CTRL) || !press)
+    // Ctrl+S 保存 / Ctrl+Shift+S 另存为（未落盘的新场景保存一律走"另存为"）
+    if (key == TOUCH_KEY_S && (mods & TOUCH_MODIFIER_CTRL) != 0 && press) {
+        saveCurrentScene((mods & TOUCH_MODIFIER_SHIFT) != 0);
+        return;
+    }
+    if ((key != TOUCH_KEY_Z && key != TOUCH_KEY_Y) || !(mods & TOUCH_MODIFIER_CTRL) || !press)
         return;
     std::string error;
-    const bool changed =
-        command == 's' ? m_session->save(error) : (command == 'z' ? ((mods & TOUCH_MODIFIER_SHIFT) ? m_session->redo(error) : m_session->undo(error)) : m_session->redo(error));
-    if (changed && command != 's')
+    // Ctrl+Z 撤销 / Ctrl+Shift+Z、Ctrl+Y 重做
+    const bool changed = key == TOUCH_KEY_Z ? ((mods & TOUCH_MODIFIER_SHIFT) ? m_session->redo(error) : m_session->undo(error)) : m_session->redo(error);
+    if (changed)
         m_viewport->rebuildRuntime();
     setStatus(error.empty() ? "Shortcut applied" : error);
     m_sceneTree->refresh();
@@ -1666,12 +1752,8 @@ bool EditorShell::initialize(std::string& error) {
     m_assetsPanel->importAssets();
     m_sceneTree->refresh();
     m_viewport->rebuildRuntime();
-    // 初始场景入缓存，成为首个页签（统一规范化路径形态，与 openScene 的 key 一致）
-    std::error_code normalizeError;
-    const auto normalizedScene = std::filesystem::weakly_canonical(m_scenePath, normalizeError);
-    if (!normalizeError)
-        m_scenePath = normalizedScene;
-    m_openScenes.emplace_back(m_scenePath, m_session);
+    // 初始场景成为首个页签（其路径已在构造时规范化）
+    m_openScenes.push_back(m_session);
     refreshSceneTabs();
     if (m_engine) {
         // 动画帧推进：编辑器内实时预览（采样直写运行时 Widget，不动文档）

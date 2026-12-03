@@ -30,13 +30,8 @@ void ToolbarPanel::build() {
     m_shell.m_buttonConnections.emplace_back(m_shell.m_openButton->events().onClicked.connect([this, weak = std::weak_ptr<MRButton>(m_shell.m_openButton)](BaseButton&) {
         m_shell.showSceneMenu(weak.lock());
     }));
-    m_shell.addButton(panel, L"Save", next(66.0f), 4.0f, 66.0f, 30.0f, [this] {
-        std::string error;
-        if (m_shell.m_session->save(error))
-            m_shell.setStatus("Saved");
-        else
-            m_shell.setStatus(error);
-    });
+    // Save：已有文件的场景直接写盘；未落盘的新场景弹系统"另存为"选位置与文件名
+    m_shell.addButton(panel, L"Save", next(66.0f), 4.0f, 66.0f, 30.0f, [this] { m_shell.saveCurrentScene(false); });
     m_shell.addButton(panel, L"Undo", next(66.0f), 4.0f, 66.0f, 30.0f, [this] {
         std::string error;
         if (m_shell.m_session->undo(error)) {

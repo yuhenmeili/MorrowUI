@@ -97,6 +97,19 @@ void offsetNodePosition(SceneNodeRecord& node, float dx, float dy) {
 EditorSession::EditorSession(std::filesystem::path scenePath) : m_scenePath(std::move(scenePath)), m_model(m_document) {
 }
 
+std::shared_ptr<EditorSession> EditorSession::createUntitled() {
+    auto session = std::make_shared<EditorSession>(std::filesystem::path{});
+    SceneNodeRecord root;
+    root.id = "node_0001";
+    root.type = "SceneNode3D";
+    root.name = kDefaultRootName;
+    std::string ignored;
+    session->m_document.addNode(root, ignored);
+    // 从未落盘即视为已修改：页签带脏标记，关闭需确认，运行前必须先另存
+    session->m_dirty = true;
+    return session;
+}
+
 bool EditorSession::load(std::string& error) {
     if (!SceneDocument::loadFromFile(m_scenePath, m_document, error)) {
         return false;
@@ -111,6 +124,24 @@ bool EditorSession::save(std::string& error) {
         return false;
     m_dirty = false;
     return true;
+}
+
+bool EditorSession::saveAs(const std::filesystem::path& path, std::string& error) {
+    if (!m_document.saveToFile(path, error))
+        return false;
+    m_scenePath = path;
+    // 子场景实例的相对路径以文档所在目录解析：文档已搬到新位置
+    m_document.setSourcePath(path);
+    m_dirty = false;
+    return true;
+}
+
+const std::filesystem::path& EditorSession::scenePath() const {
+    return m_scenePath;
+}
+
+bool EditorSession::isUntitled() const {
+    return m_scenePath.empty();
 }
 
 SceneDocument& EditorSession::document() {

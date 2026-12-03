@@ -13,11 +13,28 @@
 namespace morrow::editor {
 class EditorSession {
 public:
+    /// 新建场景根节点的默认名（与 NodeTypeCatalog 对 SceneNode3D 的命名一致）；
+    /// 首次保存时根节点若仍是该名，则改为文件名（Godot 语义）。
+    static constexpr const char* kDefaultRootName = "Node";
+
     explicit EditorSession(std::filesystem::path scenePath);
+
+    /// 新建尚未落盘的场景（Godot 的 untitled scene）：无磁盘路径、仅一个根节点、
+    /// 恒为已修改（关闭需确认），首次保存经 saveAs 选定路径。
+    static std::shared_ptr<EditorSession> createUntitled();
 
     bool load(std::string& error);
 
     bool save(std::string& error);
+
+    /// 另存到 path 并写入磁盘；此后 save() 写到新路径。成功后清除脏标记。
+    bool saveAs(const std::filesystem::path& path, std::string& error);
+
+    /// 本会话的场景文件路径；尚未落盘的新场景为空。
+    const std::filesystem::path& scenePath() const;
+
+    /// 尚未落盘的新场景（无磁盘路径）。
+    bool isUntitled() const;
 
     SceneDocument& document();
 

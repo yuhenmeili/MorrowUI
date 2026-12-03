@@ -59,10 +59,10 @@ void BuildPanel::run(BuildTaskKind kind) {
         m_shell.setStatus("A build process is already running");
         return;
     }
+    // 运行前自动保存（未落盘的新场景先经系统"另存为"选定路径；取消则不运行）
     if ((kind == BuildTaskKind::BuildAndRun || kind == BuildTaskKind::Run) && m_shell.m_session->isDirty()) {
-        std::string saveError;
-        if (!m_shell.m_session->save(saveError)) {
-            m_shell.setStatus("Cannot run unsaved scene: " + saveError);
+        if (!m_shell.saveCurrentScene(false)) {
+            m_shell.setStatus("Cannot run unsaved scene: save it first (Ctrl+S)");
             return;
         }
         m_shell.setStatus("Scene saved for runtime");

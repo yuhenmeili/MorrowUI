@@ -56,6 +56,7 @@ add_library(morrow_editor_runtime STATIC
     panels/BuildPanel.cpp
     layout/EditorLayoutController.cpp
     panels/EditorPanel.cpp
+    platform/NativeFileDialog.cpp
     EditorShell.cpp
 )
 
@@ -81,6 +82,10 @@ target_include_directories(morrow_editor_runtime PRIVATE
     ${CMAKE_SOURCE_DIR}/src/debug)
 # 仓库内工具豁免：编辑器缩略图直接用 stb_image（vendor 头不进入引擎公共接口）。
 target_include_directories(morrow_editor_runtime PRIVATE ${CMAKE_SOURCE_DIR}/src/extern/common)
+# 系统原生文件对话框（IFileSaveDialog）：uuid 提供 CLSID/IID，ole32 为 COM，shell32 为 IShellItem。
+if(WIN32)
+    target_link_libraries(morrow_editor_runtime PRIVATE ole32 shell32 uuid)
+endif()
 
 add_executable(MorrowEditor Editor.cpp)
 target_link_libraries(MorrowEditor PRIVATE morrow_editor_runtime)

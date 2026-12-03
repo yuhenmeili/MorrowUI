@@ -73,6 +73,12 @@ public:
         return nullptr;
     }
 
+    /// 系统级原生窗口句柄（Window::nativeHandle 的实现层虚接口）：Windows
+    /// 为 HWND，供宿主给系统对话框做 owner；平台未接入时返回 nullptr。
+    virtual void* nativeOsWindowHandle() const {
+        return nullptr;
+    }
+
     virtual void setClearColor(float r, float g, float b, float a);
 
     virtual void setCursorShape(CursorShape shape);
