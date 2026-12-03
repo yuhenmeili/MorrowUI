@@ -339,6 +339,7 @@ Godot 运行时可在 Debugger 检视远程场景树并修改属性。MorrowUI �
 - **视口状态栏**(`86632f6`):右下角缩放百分比 + 指针画布坐标(layer 15,无 Interaction 不拦截点击;文案缓存避免每帧重排)。
 - **新建节点对话框记住上次分类**(`625463b`):记录上次创建的分类与类型(会话内),再次打开只展开该分类并预选该类型。
 - **NodeTypeCatalog 补漏**(`51fad31`):补入 `MRColorPicker`(目录/schema `color` 属性/实例化三处同步);核对 MRSegmentedButton 已在目录、GridContainer 已是完整实现。
+- **工具栏 / 场景标题栏微调**(`a4a4c39`、`71a9e33`,2026-12-03 用户要求):工具栏去掉 MorrowEditor 文本、按钮从左边缘起排列;场景树标题栏 "+" 改为**新建空场景并切换过去**(文件落在当前场景同目录,`NewScene.scene`/`NewScene2.scene`…,仅一个以文件名命名的 SceneNode3D 根节点,打开后选中根节点),新增节点仍走节点右键菜单 "Add Child Node..."。
 - 验证:MSYS2 clang64 全量构建 + `DebugDemo --frames 30 --report-json` 基准不变;GUI 以真实输入驱动 MorrowEditor(项目副本)逐项截图核对。
 - 实施中规避的坑:①Inspector schema 签名若计入"值是否偏离默认",首次改值会在拖动途中重建面板、销毁正在交互的滑块——偏离状态不能进签名;②编辑器文本输入走平台焦点派发,`MRLineEdit` 自带 CHARACTER/KEY_DOWN 处理,弹出层内的输入框只要可见即可直接输入。
 
