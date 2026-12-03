@@ -48,6 +48,8 @@ struct InspectorBinding {
     std::shared_ptr<MROptionButton> optionButton;
     /// Color 行的当前色色板（点击弹出取色器；连续编辑时同步刷新）。
     std::shared_ptr<MRColor> colorSwatch;
+    /// 行尾 R 重置按钮（schema 带默认值的行常驻创建，偏离默认时才显示）。
+    std::shared_ptr<MRButton> resetButton;
 };
 
 class InspectorPanel : public EditorPanel {

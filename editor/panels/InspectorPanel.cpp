@@ -292,8 +292,10 @@ void InspectorPanel::refresh(bool force) {
         signature << "node:" << nodeId << '\n';
     }
     for (const auto& property : properties) {
-        signature << property.component << '\x1f' << property.name << '\x1f' << property.type << '\x1f' << (property.editable ? '1' : '0') << '\x1f' << (property.mixed ? '1' : '0')
-                  << '\x1f' << (property.defaultValue.empty() ? '0' : '1') << '\n';
+        // 只含行结构信息。"值是否偏离默认"不能进签名（重置按钮常驻、按值显隐）：
+        // 否则任何属性的首次改动都会整面板销毁重建
+        signature << property.component << '\x1f' << property.name << '\x1f' << property.type << '\x1f' << (property.editable ? '1' : '0') << '\x1f'
+                  << (property.mixed ? '1' : '0') << '\n';
     }
     signature << "filter:" << searchFilter << '\n';
     const std::string schemaSignature = signature.str();
@@ -399,18 +401,21 @@ void InspectorPanel::refresh(bool force) {
         propertyLabel->getTransform()->setSize(labelWidth - 8.0f, 28.0f);
         panel->addChild(propertyLabel);
 
-        // 偏离默认值的可重置行右侧留出 ↺ 按钮，Color 行再留色板按钮，其余行占满整行
+        // 重置按钮常驻行尾（偏离默认时才显示，见 updateValues），行结构不随值变化；
+        // Color 行再留色板位，其余行占满整行
         const bool isColorRow = property.type == "Color" && !property.mixed && property.editable;
-        const bool hasReset = !property.defaultValue.empty() && !property.mixed && property.type != "TextureAsset" && property.type != "MaterialAsset";
-        const float rowControlWidth = controlWidth - ((hasReset ? 1u : 0u) + (isColorRow ? 1u : 0u)) * 30.0f;
-        if (hasReset) {
-            auto reset = MRButton::create();
+        const bool canReset = !property.defaultValue.empty() && !property.mixed && property.type != "TextureAsset" && property.type != "MaterialAsset";
+        const float rowControlWidth = controlWidth - ((canReset ? 1u : 0u) + (isColorRow ? 1u : 0u)) * 30.0f;
+        std::shared_ptr<MRButton> reset;
+        if (canReset) {
+            reset = MRButton::create();
             reset->setText(L"R", "default");
             reset->setTextFontSize(13.0f);
             reset->setTextColor(Vector4(0.95f, 0.75f, 0.35f, 1.0f));
             reset->setBackgroundColor(Vector4(0.16f, 0.16f, 0.18f, 1.0f));
             reset->setHoverColor(Vector4(0.30f, 0.26f, 0.16f, 1.0f));
             reset->setPressedColor(Vector4(0.12f, 0.10f, 0.06f, 1.0f));
+            reset->setVisible(property.value != property.defaultValue);
             reset->getTransform()->setPosition(controlX + controlWidth - 26.0f, y, 0.0f);
             reset->getTransform()->setSize(26.0f, 28.0f);
             m_shell.m_buttonConnections.emplace_back(reset->events().onClicked.connect([this, property](BaseButton&) {
@@ -565,7 +570,7 @@ void InspectorPanel::refresh(bool force) {
                 auto swatch = MRColor::create();
                 swatch->setColor(parseColorValue(property.value));
                 swatch->setRounding(3.0f);
-                const float swatchX = controlX + controlWidth - (hasReset ? 56.0f : 26.0f);
+                const float swatchX = controlX + controlWidth - (canReset ? 56.0f : 26.0f);
                 swatch->getTransform()->setPosition(swatchX, y, 0.0f);
                 swatch->getTransform()->setSize(26.0f, 28.0f);
                 auto interaction = swatch->addComponent<Interaction>();
@@ -686,6 +691,8 @@ void InspectorPanel::refresh(bool force) {
             panel->addChild(edit);
             bindings[property.name] = {property.name, property.type, {edit}, {}};
         }
+        // 放在类型分支之后：部分分支整体赋值 bindings[name]，先存会被覆盖
+        bindings[property.name].resetButton = std::move(reset);
         y += 32.0f;
     }
 }
@@ -695,6 +702,9 @@ void InspectorPanel::updateValues(const std::vector<InspectorProperty>& properti
         const auto* property = findInspectorProperty(properties, name);
         if (!property)
             continue;
+        // 重置按钮随"是否偏离默认"显隐（行结构不变，无需重建）
+        if (binding.resetButton)
+            binding.resetButton->setVisible(!property->mixed && property->value != property->defaultValue);
         if (binding.type == "bool") {
             if (binding.checkBox) {
                 m_applyingInspectorValue = true;

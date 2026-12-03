@@ -240,12 +240,10 @@ std::vector<InspectorProperty> SceneEditorModel::inspectSelected() const {
             }
         }
         const bool editable = descriptor ? descriptor->editable : true;
-        // 与默认不同的可重置属性才携带 defaultValue，驱动 Inspector 的 ↺ 按钮
-        std::string defaultValue;
-        if (descriptor && !descriptor->defaultValue.empty() && descriptor->defaultValue != value && !mixed)
-            defaultValue = descriptor->defaultValue;
+        // schema 默认值始终携带：行结构不随值变化，Inspector 按"值是否偏离默认"显隐重置按钮
+        const std::string defaultValue = descriptor ? descriptor->defaultValue : std::string{};
         InspectorProperty entry = {name, mixed ? "<mixed>" : value, type, editable, mixed, descriptor ? descriptor->component : inspectorComponent(name),
-                                   descriptor && !descriptor->displayName.empty() ? descriptor->displayName : inspectorDisplayName(name), std::move(defaultValue)};
+                                   descriptor && !descriptor->displayName.empty() ? descriptor->displayName : inspectorDisplayName(name), defaultValue};
         if (descriptor && descriptor->hasRange) {
             entry.hasRange = true;
             entry.minValue = descriptor->minValue;

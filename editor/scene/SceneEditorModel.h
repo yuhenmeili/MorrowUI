@@ -25,7 +25,8 @@ struct InspectorProperty {
     bool mixed = false;
     std::string component;
     std::string displayName;
-    /// 与 schema 默认不同时的默认值（非空 → Inspector 显示重置按钮）。
+    /// schema 默认值（描述符带默认时非空 → 该行可重置）。始终携带、不随值变化：
+    /// 行结构因此稳定，当前值 != 默认值时 Inspector 才显示重置按钮。
     std::string defaultValue;
     /// number 属性的取值范围（渲染为滑块）。
     bool hasRange = false;
