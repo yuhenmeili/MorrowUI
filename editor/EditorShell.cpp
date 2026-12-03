@@ -310,6 +310,40 @@ void EditorShell::openScene(const std::filesystem::path& scenePath) {
     setStatus("Opened scene " + key.generic_string());
 }
 
+void EditorShell::createScene() {
+    // 新场景文件放在当前场景同目录：NewScene.scene、NewScene2.scene…（已存在则顺延）
+    const auto directory = m_scenePath.parent_path();
+    std::filesystem::path path;
+    for (int suffix = 1;; ++suffix) {
+        std::string name = "NewScene";
+        if (suffix > 1)
+            name += std::to_string(suffix);
+        path = directory / (name + ".scene");
+        if (!std::filesystem::exists(path))
+            break;
+    }
+    // 空场景 = 仅一个根节点（与 main.scene 同为 SceneNode3D），根节点以文件名命名
+    SceneDocument document;
+    SceneNodeRecord root;
+    root.id = "node_0001";
+    root.type = "SceneNode3D";
+    root.name = path.stem().string();
+    std::string error;
+    if (!document.addNode(root, error) || !document.saveToFile(path, error)) {
+        setStatus("Failed to create scene: " + error);
+        return;
+    }
+    // 新文件进 FileSystem 面板（场景列表菜单打开时也会现扫）
+    m_assetsPanel->refresh();
+    std::error_code normalizeError;
+    const auto key = std::filesystem::weakly_canonical(path, normalizeError);
+    openScene(path);
+    // 选中新场景的根节点，Inspector 立即可用（与启动时选中根节点一致）
+    if (m_scenePath == (normalizeError ? path : key) && m_session->selectNode(root.id, false, error))
+        notifySelectionChanged();
+    setStatus("Created scene " + path.generic_string());
+}
+
 void EditorShell::closeScene(const std::filesystem::path& scenePath) {
     const auto entry = std::find_if(m_openScenes.begin(), m_openScenes.end(), [&scenePath](const auto& item) { return item.first == scenePath; });
     if (entry == m_openScenes.end())
@@ -1033,7 +1067,8 @@ void EditorShell::buildLayout() {
     m_sceneTree->createButton->setHoverColor(Vector4(0.25f, 0.48f, 0.76f, 1.0f));
     m_sceneTree->createButton->getTransform()->setPosition(196.0f, 4.0f, 0.0f);
     m_sceneTree->createButton->getTransform()->setSize(34.0f, 28.0f);
-    m_sceneTree->createButtonConnection = m_sceneTree->createButton->events().onClicked.connect([this](BaseButton&) { m_sceneTree->showCreateDialog(); });
+    // "+" = 新建空场景并切换过去（新增节点走节点右键菜单 "Add Child Node..."）
+    m_sceneTree->createButtonConnection = m_sceneTree->createButton->events().onClicked.connect([this](BaseButton&) { createScene(); });
     m_sceneTree->panel->addChild(m_sceneTree->createButton);
     // 顶栏首行：场景页签（Godot 式，页签本体由 refreshSceneTabs 重建）+ 末尾"+"弹出场景列表
     m_sceneTabAddButton = MRButton::create();

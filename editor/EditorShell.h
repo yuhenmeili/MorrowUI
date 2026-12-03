@@ -137,6 +137,10 @@ private:
     /// 至少保留一个页签。
     void closeScene(const std::filesystem::path& scenePath);
 
+    /// 新建空场景（仅根节点）并作为页签打开、切换过去：文件落在当前场景同目录，
+    /// 命名 NewScene.scene / NewScene2.scene…；场景树标题栏 "+" 入口。
+    void createScene();
+
     /// 重建顶栏场景页签（页签数/当前页变化时调用）。
     void refreshSceneTabs();
 
