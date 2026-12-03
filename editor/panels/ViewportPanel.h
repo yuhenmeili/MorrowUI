@@ -45,9 +45,11 @@ public:
 
     void refreshSelectionOverlay();
 
-    void syncSelectedRuntimeNodes(bool transformOnly);
+    /// 把文档里刚改动的属性同步到运行时实例（按属性键分派，见
+    /// SceneInstantiator::updateNodeProperty）；节点改名传 "name"。
+    void syncSelectedRuntimeNodes(const std::string& property);
 
-    bool syncRuntimeNode(const std::string& nodeId, bool transformOnly);
+    bool syncRuntimeNode(const std::string& nodeId, const std::string& property);
 
     /// 重建网格/参考线/标尺叠加层（pan/zoom/文档变化后调用）。
     void refreshGuides();

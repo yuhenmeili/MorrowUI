@@ -1091,6 +1091,17 @@ void applyAnchors(const morrow::editor::SceneNodeRecord& record, const std::shar
     transform->updateAnchoredPosition();
 }
 
+/// 仅影响变换/显隐的属性键：实时同步时无需重应用其余属性。
+const std::vector<std::string>& transformPropertyKeys() {
+    static const std::vector<std::string> keys = {"position", "size", "scale", "rotation", "visible", "display_layer"};
+    return keys;
+}
+
+bool isTransformProperty(const std::string& key) {
+    const auto& keys = transformPropertyKeys();
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
 }  // namespace
 
 namespace morrow::editor {
@@ -1190,6 +1201,26 @@ bool SceneInstantiator::updateNode(const SceneDocument& document, const SceneNod
     return true;
 }
 
+bool SceneInstantiator::updateNodeProperty(const SceneDocument& document, const SceneNodeRecord& record, const std::shared_ptr<Widget>& instance, const std::string& key,
+                                           const AssetDatabase* assets, std::string& error) {
+    if (!instance) {
+        error = "cannot update a null scene instance";
+        return false;
+    }
+    instance->setWidgetName(record.name);
+    // 锚点三键需组合应用（见 applyAnchors）
+    if (key == "anchor_min" || key == "anchor_max" || key == "anchor_offset") {
+        applyAnchors(record, instance);
+        return true;
+    }
+    if (isTransformProperty(key))
+        return updateNodeTransform(record, instance, error);
+    const auto value = record.properties.find(key);
+    if (value == record.properties.end())
+        return true;  // 文档里没有该键（如节点改名）：无新值可应用
+    return applyProperty(record, instance, key, value->second, document, assets, error);
+}
+
 bool SceneInstantiator::applyRuntimeProperty(const std::string& nodeType, const std::shared_ptr<Widget>& instance, const std::string& key, const std::string& value,
                                              const AssetDatabase* assets, std::string& error) {
     if (!instance) {
@@ -1209,9 +1240,8 @@ bool SceneInstantiator::updateNodeTransform(const SceneNodeRecord& record, const
         error = "cannot update a null scene instance";
         return false;
     }
-    static const std::vector<std::string> properties = {"position", "size", "scale", "rotation", "visible", "display_layer"};
     SceneDocument emptyDocument;
-    for (const auto& key : properties) {
+    for (const auto& key : transformPropertyKeys()) {
         const auto value = record.properties.find(key);
         if (value == record.properties.end())
             continue;

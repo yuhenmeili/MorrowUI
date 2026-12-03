@@ -758,7 +758,7 @@ void EditorShell::editAlign(AlignMode mode) {
         setStatus(error.empty() ? "Alignment failed" : error);
         return;
     }
-    m_viewport->syncSelectedRuntimeNodes(true);
+    m_viewport->syncSelectedRuntimeNodes("position");
     m_viewport->refreshSelectionOverlay();
     m_inspector->refresh();
     static const char* names[] = {"left", "center", "right", "top", "middle", "bottom", "distributed horizontally", "distributed vertically"};
@@ -851,7 +851,8 @@ void EditorShell::applyAnchorPreset(int presetIndex) {
         setStatus(error.empty() ? "Anchor preset failed" : error);
         return;
     }
-    m_viewport->syncSelectedRuntimeNodes(false);
+    // 锚点三键组合应用（任一锚点键都会触发 applyAnchors）
+    m_viewport->syncSelectedRuntimeNodes("anchor_min");
     m_viewport->refreshSelectionOverlay();
     m_inspector->refresh();
     setStatus(std::string("Anchor preset '") + preset.name + "' applied to " + std::to_string(appliedCount) + " node(s)");
@@ -1066,7 +1067,7 @@ void EditorShell::buildLayout() {
             changed = true;
         }
         if (changed) {
-            m_viewport->syncSelectedRuntimeNodes(false);
+            m_viewport->syncSelectedRuntimeNodes(m_inspector->assetEditProperty);
             m_viewport->refreshSelectionOverlay();
             m_inspector->refresh();
             setStatus(iterator->second.empty() ? "Cleared texture resource" : "Assigned texture asset " + iterator->second);
@@ -1647,7 +1648,7 @@ void EditorShell::handleKeyEvent(const TouchEvent& rawEvent) {
                 dy = step;
             std::string error;
             if (m_session->moveSelection(dx, dy, true, error)) {
-                m_viewport->syncSelectedRuntimeNodes(true);
+                m_viewport->syncSelectedRuntimeNodes("position");
                 m_viewport->refreshSelectionOverlay();
                 setStatus("Nudged selection by " + std::to_string(static_cast<int>(dx)) + ", " + std::to_string(static_cast<int>(dy)));
             } else if (!error.empty()) {

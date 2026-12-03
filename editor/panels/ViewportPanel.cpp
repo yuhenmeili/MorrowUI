@@ -415,22 +415,22 @@ std::string ViewportPanel::runtimeNodeAt(float x, float y) const {
     return {};
 }
 
-bool ViewportPanel::syncRuntimeNode(const std::string& nodeId, bool transformOnly) {
+bool ViewportPanel::syncRuntimeNode(const std::string& nodeId, const std::string& property) {
     const auto* record = m_shell.m_session->document().findNode(nodeId);
     const auto instance = runtimeNodes.find(nodeId);
     if (!record || instance == runtimeNodes.end())
         return false;
     std::string error;
-    const bool updated = transformOnly ? SceneInstantiator::updateNodeTransform(*record, instance->second, error)
-                                       : SceneInstantiator::updateNode(m_shell.m_session->document(), *record, instance->second, &m_shell.m_assets, error);
+    // 只应用刚改动的键：整节点重应用会把未改动的纹理等资源销毁重建
+    const bool updated = SceneInstantiator::updateNodeProperty(m_shell.m_session->document(), *record, instance->second, property, &m_shell.m_assets, error);
     if (!updated && !error.empty())
         m_shell.setStatus(error);
     return updated;
 }
 
-void ViewportPanel::syncSelectedRuntimeNodes(bool transformOnly) {
+void ViewportPanel::syncSelectedRuntimeNodes(const std::string& property) {
     for (const auto& nodeId : m_shell.m_session->model().selection().nodeIds) {
-        syncRuntimeNode(nodeId, transformOnly);
+        syncRuntimeNode(nodeId, property);
     }
 }
 
@@ -1311,7 +1311,7 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
         if (resizeAnchored) {
             // 锚定节点：新矩形换算为 anchor_offset（保持锚点），position/size 由锚点推导
             if (applyAnchoredRect(m_shell.m_selectedNodeId, nodeX, nodeY, nodeWidth, nodeHeight, true)) {
-                syncRuntimeNode(m_shell.m_selectedNodeId, false);
+                syncRuntimeNode(m_shell.m_selectedNodeId, "anchor_offset");
                 refreshSelectionOverlay();
                 transformChanged = true;
             }
@@ -1319,7 +1319,7 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
         }
         std::string error;
         if (m_shell.m_session->setNodeRect(m_shell.m_selectedNodeId, nodeX, nodeY, resizeNodeStartZ, nodeWidth, nodeHeight, true, error)) {
-            syncRuntimeNode(m_shell.m_selectedNodeId, true);
+            syncRuntimeNode(m_shell.m_selectedNodeId, "size");
             refreshSelectionOverlay();
             transformChanged = true;
         }
@@ -1337,7 +1337,7 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
             newZ = std::round(newZ / 15.0f) * 15.0f;
         std::string error;
         if (m_shell.m_session->setProperty(m_shell.m_selectedNodeId, "rotation", rotationZValue(newZ), true, error)) {
-            syncRuntimeNode(m_shell.m_selectedNodeId, true);
+            syncRuntimeNode(m_shell.m_selectedNodeId, "rotation");
             refreshSelectionOverlay();
             transformChanged = true;
         }
@@ -1360,7 +1360,7 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
         if (dragAnchored) {
             // 锚定单节点：吸附后的目标矩形换算 anchor_offset 写回（保持锚点不变）
             if (applyAnchoredRect(m_shell.m_selectedNodeId, dragPrimaryStartX + dx, dragPrimaryStartY + dy, dragPrimaryStartWidth, dragPrimaryStartHeight, true)) {
-                syncRuntimeNode(m_shell.m_selectedNodeId, false);
+                syncRuntimeNode(m_shell.m_selectedNodeId, "anchor_offset");
                 refreshSelectionOverlay();
                 transformChanged = true;
             }
@@ -1373,7 +1373,7 @@ void ViewportPanel::handlePointer(const TouchEvent& event) {
         if (incDx != 0.0f || incDy != 0.0f) {
             std::string error;
             if (m_shell.m_session->moveSelection(incDx, incDy, true, error)) {
-                syncSelectedRuntimeNodes(true);
+                syncSelectedRuntimeNodes("position");
                 refreshSelectionOverlay();
                 transformChanged = true;
                 dragAppliedDx = dx;

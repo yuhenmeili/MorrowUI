@@ -28,6 +28,13 @@ public:
 
     static bool updateNode(const SceneDocument& document, const SceneNodeRecord& record, const std::shared_ptr<Widget>& instance, const AssetDatabase* assets, std::string& error);
 
+    /// 实时同步单个属性（编辑器改一处同步一处）：只把刚改动的 key 应用到已实例化的
+    /// Widget——变换键走 updateNodeTransform，锚点三键组合应用，其余单键分发；节点
+    /// 改名传 "name"。不像 updateNode 那样整节点重应用（会让未改动的纹理等资源被
+    /// 销毁重建）。
+    static bool updateNodeProperty(const SceneDocument& document, const SceneNodeRecord& record, const std::shared_ptr<Widget>& instance, const std::string& key,
+                                   const AssetDatabase* assets, std::string& error);
+
     static bool updateNodeTransform(const SceneNodeRecord& record, const std::shared_ptr<Widget>& instance, std::string& error);
 
     /// 运行时单属性直写（动画采样预览用）：不经文档，直接应用到已实例化的 Widget。

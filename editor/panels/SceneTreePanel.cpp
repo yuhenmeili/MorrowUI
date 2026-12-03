@@ -196,8 +196,8 @@ void SceneTreePanel::toggleVisibility(const std::string& nodeId, bool visible) {
         m_shell.setStatus(error);
         return;
     }
-    // 单节点同步即可（visible 直写运行时 Widget），无需整树重建
-    m_shell.m_viewport->syncRuntimeNode(nodeId, false);
+    // 单节点同步即可（只应用 visible 键），无需整树重建
+    m_shell.m_viewport->syncRuntimeNode(nodeId, "visible");
     m_shell.m_viewport->refreshSelectionOverlay();
     refresh();
     m_shell.m_inspector->refresh();
@@ -376,7 +376,7 @@ void SceneTreePanel::renameNode(const std::string& nodeId, const std::string& na
         return;
     }
     refresh();
-    m_shell.m_viewport->syncRuntimeNode(nodeId, false);
+    m_shell.m_viewport->syncRuntimeNode(nodeId, "name");
     m_shell.m_viewport->refreshSelectionOverlay();
     m_shell.m_inspector->refresh();
     m_shell.setStatus("Renamed node " + nodeId + " to " + name);

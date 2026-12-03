@@ -793,9 +793,8 @@ void InspectorPanel::applyValue(const std::string& property, const std::string& 
             m_shell.setStatus(error);
         return;
     }
-    const bool transformOnly =
-        property == "position" || property == "size" || property == "scale" || property == "rotation" || property == "visible" || property == "display_layer";
-    m_shell.m_viewport->syncSelectedRuntimeNodes(transformOnly);
+    // 只同步被改动的属性（分派见 SceneInstantiator::updateNodeProperty）
+    m_shell.m_viewport->syncSelectedRuntimeNodes(property);
     m_shell.m_viewport->refreshSelectionOverlay();
     if (!continuous) {
         refresh();
@@ -864,9 +863,7 @@ void InspectorPanel::commitLegacyPropertyEdit() {
         changed = true;
     }
     if (changed) {
-        const bool transformOnly = legacyEditProperty == "position" || legacyEditProperty == "size" || legacyEditProperty == "scale" || legacyEditProperty == "rotation" ||
-                                   legacyEditProperty == "visible" || legacyEditProperty == "display_layer";
-        m_shell.m_viewport->syncSelectedRuntimeNodes(transformOnly);
+        m_shell.m_viewport->syncSelectedRuntimeNodes(legacyEditProperty);
         m_shell.m_viewport->refreshSelectionOverlay();
         refresh();
         m_shell.setStatus("Applied " + legacyEditProperty + " = " + legacyEditValue);
