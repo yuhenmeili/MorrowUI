@@ -13,6 +13,7 @@
 #include "morrow/elements/MRLineEdit.h"
 #include "morrow/elements/MRPopupMenu.h"
 #include "morrow/scene3d/FrameState.h"
+#include "panels/AnimationPanel.h"
 #include "panels/InspectorPanel.h"
 #include "panels/ViewportPanel.h"
 #include "renderer/resource/ssbo/layouts/EyeIconSSBOLayout.h"
@@ -379,6 +380,8 @@ void SceneTreePanel::renameNode(const std::string& nodeId, const std::string& na
     m_shell.m_viewport->syncRuntimeNode(nodeId, "name");
     m_shell.m_viewport->refreshSelectionOverlay();
     m_shell.m_inspector->refresh();
+    // 动画轨道行标签显示"节点名.属性"：改名后刷新（输入签名含节点名，变了才重建）
+    m_shell.m_animation->refresh();
     m_shell.setStatus("Renamed node " + nodeId + " to " + name);
 }
 

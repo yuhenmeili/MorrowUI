@@ -96,6 +96,8 @@ private:
     std::string legacyEditProperty;
     std::string legacyEditValue;
     std::string lastSchemaSignature;
+    /// 上次刷新时的选中节点 id 序列（只为在选中变化时关闭取色器；不参与重建判定）。
+    std::string lastSelectionKey;
     /// 属性搜索过滤词（Enter 提交生效）。
     std::string searchFilter;
     /// 已折叠的分组标题（会话内记忆）。

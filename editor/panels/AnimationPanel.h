@@ -84,8 +84,15 @@ private:
     /// 工作副本写回文档 sub_resource + 同步服务 + 重建轨道行。
     void commitClip();
 
-    /// 只重建轨道行与菱形（不动传输条）。
+    /// 只重建轨道行与菱形（不动传输条）。输入签名没变时直接返回（见 computeTracksSignature）。
     void rebuildTracks();
+
+    /// 轨道区的输入签名：活动播放器/片段、各轨道的节点名.属性/插值/键帧、选中的键、
+    /// 时间轴宽度。选中别的场景节点不会改变它，轨道区因此不必重建。
+    std::string computeTracksSignature() const;
+
+    /// 上次构建轨道区时的输入签名。
+    std::string tracksSignature;
 
     /// 更新播放头位置与时间标签。
     void updatePlayheadVisual();

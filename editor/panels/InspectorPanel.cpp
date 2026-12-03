@@ -160,6 +160,8 @@ void InspectorPanel::inspectAsset(const ProjectFileEntry& entry) {
 }
 
 void InspectorPanel::clearAsset() {
+    if (selectedAssetId.empty())
+        return;  // 已在节点视图：无需强制重建（视口每次点选都会调用本函数）
     selectedAssetId.clear();
     selectedAssetType.clear();
     refresh(true);
@@ -287,19 +289,31 @@ void InspectorPanel::refresh(bool force) {
         }
     }
     auto properties = m_shell.m_session->model().inspectSelected();
+    // 行结构签名：只描述"有哪些行、每行用什么控件"（分组 / 名称 / 类型 / 可编辑 /
+    // 多选 mixed / 默认值 / 范围 / 枚举表），不含节点 id，也不含属性值。各行的回调
+    // 都按"属性名 + 当时的选中"工作，不缓存节点——选中同构节点（如两个 MRButton）
+    // 时直接复用既有行回填值；"值是否偏离默认"同理不进签名（重置按钮常驻、按值显隐）
     std::ostringstream signature;
-    for (const auto& nodeId : m_shell.m_session->model().selection().nodeIds) {
-        signature << "node:" << nodeId << '\n';
-    }
     for (const auto& property : properties) {
-        // 只含行结构信息。"值是否偏离默认"不能进签名（重置按钮常驻、按值显隐）：
-        // 否则任何属性的首次改动都会整面板销毁重建
         signature << property.component << '\x1f' << property.name << '\x1f' << property.type << '\x1f' << (property.editable ? '1' : '0') << '\x1f'
-                  << (property.mixed ? '1' : '0') << '\n';
+                  << (property.mixed ? '1' : '0') << '\x1f' << property.defaultValue << '\x1f';
+        if (property.hasRange)
+            signature << property.minValue << ':' << property.maxValue << ':' << property.stepValue;
+        for (const auto& option : property.enumOptions)
+            signature << '\x1e' << option.first << '=' << option.second;
+        signature << '\n';
     }
     signature << "filter:" << searchFilter << '\n';
     const std::string schemaSignature = signature.str();
+    // 选中对象变了：取色器写的是"当前选中"的节点，必须关闭——即使行结构没变不重建
+    std::string selectionKey;
+    for (const auto& nodeId : m_shell.m_session->model().selection().nodeIds)
+        selectionKey += nodeId + '\n';
+    const bool selectionChanged = selectionKey != lastSelectionKey;
+    lastSelectionKey = selectionKey;
     if (!force && schemaSignature == lastSchemaSignature && !bindings.empty()) {
+        if (selectionChanged && colorPicker && colorPicker->isOpen())
+            colorPicker->hide();
         updateValues(properties);
         return;
     }
@@ -749,17 +763,24 @@ void InspectorPanel::updateValues(const std::vector<InspectorProperty>& properti
         }
         if (binding.optionButton && !property->enumOptions.empty()) {
             m_applyingInspectorValue = true;
+            bool matched = false;
             for (size_t index = 0; index < property->enumOptions.size(); ++index) {
                 if (property->enumOptions[index].first == property->value) {
                     binding.optionButton->setSelected(static_cast<int>(index));
+                    matched = true;
                     break;
                 }
             }
+            // 不在枚举表里的值（手工改的场景文件 / 空）与构建时一致：直接显示原值，
+            // 否则复用行时会残留上一个节点的选项文案
+            if (!matched)
+                binding.optionButton->setText(property->value.empty() ? L"<unset>" : wide(property->value), "default");
             m_applyingInspectorValue = false;
         }
         if (!binding.edits.empty()) {
             const std::string value = property->mixed ? std::string{} : property->value;
-            binding.edits.front()->setText(std::wstring(value.begin(), value.end()));
+            // 与构建时一致走 UTF-8 转换：复用行回填时非 ASCII 文本（中文 text 等）不乱码
+            binding.edits.front()->setText(wide(value));
             binding.edits.front()->setPlaceholder(property->mixed ? L"<mixed>" : L"");
         }
     }

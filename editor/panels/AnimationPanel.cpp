@@ -5,6 +5,7 @@
 #include <codecvt>
 #include <cstdio>
 #include <locale>
+#include <sstream>
 
 #include "EditorShell.h"
 #include "morrow/base/Interaction.h"
@@ -69,6 +70,7 @@ float AnimationPanel::xToTime(float x) const {
 }
 
 void AnimationPanel::resolveActivePlayer() {
+    const std::string previousAnimationId = workingValid ? activeAnimationId : std::string{};
     workingValid = false;
     activePlayerId.clear();
     activeAnimationId.clear();
@@ -108,8 +110,14 @@ void AnimationPanel::resolveActivePlayer() {
     if (!AnimationClip::fromSubResource(*subResource, workingClip, error))
         return;
     workingValid = true;
-    selectedTrack = -1;
-    selectedKey = -1;
+    // 同一片段内保留选中的键帧：选中/改名场景节点不该清掉键帧选中（也不必重建轨道区）。
+    // 换了片段、或片段内容变了导致索引越界，才复位
+    const bool selectionInRange = selectedTrack >= 0 && selectedTrack < static_cast<int>(workingClip.tracks.size()) && selectedKey >= 0 &&
+                                  selectedKey < static_cast<int>(workingClip.tracks[static_cast<size_t>(selectedTrack)].keys.size());
+    if (activeAnimationId != previousAnimationId || !selectionInRange) {
+        selectedTrack = -1;
+        selectedKey = -1;
+    }
     if (const auto* state = m_shell.m_animationService.find(activePlayerId))
         playheadTime = state->time;
     else
@@ -225,9 +233,29 @@ void AnimationPanel::refresh() {
     updatePlayheadVisual();
 }
 
+std::string AnimationPanel::computeTracksSignature() const {
+    if (!workingValid)
+        return "no-clip";
+    std::ostringstream stream;
+    stream << activePlayerId << '|' << activeAnimationId << '|' << workingClip.duration << '|' << timelineWidth() << '|' << selectedTrack << '|' << selectedKey;
+    for (const auto& track : workingClip.tracks) {
+        // 行标签显示节点名：改名后也要刷新
+        const auto* targetNode = m_shell.m_session->document().findNode(track.targetId);
+        stream << '\n' << track.targetId << '|' << (targetNode ? targetNode->name : std::string{}) << '|' << track.property << '|' << track.interpolation;
+        for (const auto& [time, value] : track.keys)
+            stream << ';' << time << '=' << value;
+    }
+    return stream.str();
+}
+
 void AnimationPanel::rebuildTracks() {
     if (!panel)
         return;
+    // 输入没变（例如只是选中了别的场景节点）就不重建，避免轨道区控件反复销毁重建
+    const std::string signature = computeTracksSignature();
+    if (signature == tracksSignature)
+        return;
+    tracksSignature = signature;
     // 清掉轨道区旧控件（传输条 y<32 的不动）
     for (auto& diamonds : keyDiamonds) {
         for (const auto& diamond : diamonds)
