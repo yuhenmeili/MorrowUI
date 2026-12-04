@@ -212,7 +212,7 @@ Application
 - Present 和退出。
 
 Engine 对外面位于 `include/morrow/Engine.h`：`EngineOptions`（窗口、线程模式、
-按需渲染、调试覆盖层、场景 dump 目录与信号开关、渲染设备配置
+按需渲染、目标帧率（缺省不限帧）、调试覆盖层、场景 dump 目录与信号开关、渲染设备配置
 `RenderDeviceOptions`，以及启动成本项——默认字体跳过/异步预读、字形图集
 初始尺寸、背景模糊启动档位）、`EngineEvents`（`onFrameBegin`/`onBeforePresent`/
 `onFrameEnd`/`onRawKeyboardInput`/`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、
@@ -248,6 +248,9 @@ Platform::commitRenderPass
 Debug / Platform::endFrame / one-shot frame callbacks
     ↓
 EngineEvents::onFrameEnd
+    ↓
+FPSController::sleep（EngineOptions::targetFPS > 0 时把帧间隔补足到目标；
+缺省 0 = 不限帧，直接返回）
 ```
 
 `MainThreadDispatcher` 是 worker 到 Engine 主线程的一次性任务队列。任意线程可

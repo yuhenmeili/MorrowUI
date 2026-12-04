@@ -1,6 +1,7 @@
 #include "morrow/Engine.h"
 
 #include <algorithm>
+#include <cmath>
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -105,7 +106,7 @@ Engine::Engine(const EngineOptions& options) {
     // 背景模糊启动档位（Off 档等价 setEnabled(false)，RT 链不分配）
     BackdropBlurManager::getInstance().setQuality(options.backdropBlur);
 
-    m_fpsController = std::make_shared<FPSController>(30);
+    m_fpsController = std::make_shared<FPSController>(options.targetFPS); // 0 = 不限帧
     m_frameState = std::make_shared<FrameState>();
     // m_frameState->esContext = m_esContext;
     m_frameState->camera = m_camera;
@@ -357,6 +358,9 @@ void Engine::render() {
         callAfterRenderFunctions();
         m_events.onFrameEnd.notify();
         ++renderedFrameCount;
+        // 按目标帧率节流：渲染帧补足剩余帧时间。放在帧尾（present 之后），
+        // 不与 present 的垂直同步等待叠加；不限帧（targetFPS = 0）时直接返回
+        m_fpsController->sleep();
         if (m_maxFrames > 0 && renderedFrameCount >= m_maxFrames) {
             break;
         }
@@ -439,8 +443,9 @@ void Engine::heartbeat() {
         m_lastHeartbeatTime = m_monotonicTime;
         int32_t fps = 30;
         if (m_frameState->frameNumber >= m_lastHeartbeatFrameNumber) {
-            uint32_t frameNumber = m_frameState->frameNumber - m_lastHeartbeatFrameNumber;
-            fps = std::ceil((double)frameNumber / deltaTime);
+            const uint64_t rendered = m_frameState->frameNumber - m_lastHeartbeatFrameNumber;
+            // 四舍五入：限帧精确时帧数 / 时长在目标值附近抖动，向上取整会多报 1
+            fps = static_cast<int32_t>(std::lround(static_cast<double>(rendered) / deltaTime));
         }
         m_lastHeartbeatFrameNumber = m_frameState->frameNumber;
         m_frameState->fps = fps;

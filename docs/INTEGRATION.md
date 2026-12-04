@@ -40,7 +40,7 @@ target_link_libraries(your_app PRIVATE morrow)
 
 | 域 | 头（省略 `morrow/` 前缀） | 说明 |
 | --- | --- | --- |
-| 引擎入口 | `Engine.h`、`Window.h`、`WindowEvents.h`、`EngineEvents.h`、`WindowInfo.h`、`FontInfo.h`、`RenderDeviceOptions.h`、`version.h` | 生命周期、窗口配置（`WindowInfo`）、窗口门面（`Engine::getWindow()` / `getWindow(displayId)` → `Window`：清屏色/剪贴板/光标/帧尺寸/显隐/各窗口事件/`scene2D()`/重建原生窗口 `recreate`）、字体注册（`FontInfo` + `Engine::addFonts`）、背景模糊运行时开关与刷新统计（`getBackdropBlurStats` / `invalidateBackdropBlur`）、帧缓冲导出（`dumpFrameBuffer`）、帧事件（`onFrameBegin` / `onBeforePresent` / `onFrameEnd`）、原始键盘与帧尺寸事件（EngineEvents 仅转播主窗口） |
+| 引擎入口 | `Engine.h`、`Window.h`、`WindowEvents.h`、`EngineEvents.h`、`WindowInfo.h`、`FontInfo.h`、`RenderDeviceOptions.h`、`version.h` | 生命周期、窗口配置（`WindowInfo`）、目标帧率（`EngineOptions::targetFPS` / `setFPS`，缺省不限帧）、窗口门面（`Engine::getWindow()` / `getWindow(displayId)` → `Window`：清屏色/剪贴板/光标/帧尺寸/显隐/各窗口事件/`scene2D()`/重建原生窗口 `recreate`）、字体注册（`FontInfo` + `Engine::addFonts`）、背景模糊运行时开关与刷新统计（`getBackdropBlurStats` / `invalidateBackdropBlur`）、帧缓冲导出（`dumpFrameBuffer`）、帧事件（`onFrameBegin` / `onBeforePresent` / `onFrameEnd`）、原始键盘与帧尺寸事件（EngineEvents 仅转播主窗口） |
 | UI 树与控件 | `base/UIWidget.h`、`base/Scene2D.h`、`base/{Transform,Interaction,Shadow,TouchEvent}.h`、`elements/MR*.h`、`layout/*.h`、`controllers/OrbitController.h`、`helpers/Tween.h` | 全部 MR* 控件、布局容器、Tween 动画；UI 挂载经 `Window::scene2D()`（`engine->getWindow()`） |
 | 事件 | `base/EventDispatcher.h`、`core/Observable.h` | 事件分发与可观察对象 |
 | 资源 | `Texture.h`、`Material.h`、`DriverEnums.h`、`ResourceHandle.h`、`StaticAtlasManager.h`、`atlas/TextureAtlas.h` | 纹理加载/内存构造/更新、材质参数、自研枚举与 Hw 句柄 |

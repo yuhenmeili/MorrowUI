@@ -23,6 +23,11 @@
 // --screenshot [--frames N]：第 N 帧渲染完成后、上屏前把默认帧缓冲存为
 // /data/log/framebuffer<uuid>.png（Engine::dumpFrameBuffer）。
 //
+// --fps N：渲染循环的目标帧率（0 = 不限帧；不指定时用引擎缺省）。配合长
+// --frames --report-json 测帧节奏：帧间隔（相邻两帧起点之间，含限帧等待与
+// swap 等待）的平均 / p95 / 最大值，以及 CPU 侧帧耗时（更新 + 提交，不含等待）；
+// 超过 60 帧才统计，跳过启动期。
+//
 // 验收断言（--report-json，drawCalls / backdropDrawCalls 取末帧，其余为累计）：
 //   默认（呼吸 + 半径动画 + 动态纹理 → 每帧重算）：backdropQuads=6、
 //     backdropDraws=9..10（链 5 pass × 1 区域 + 面片 5 组：L0/L1/L2 单层
@@ -43,10 +48,12 @@
 //
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -177,6 +184,7 @@ void buildAvmLayout(const Scene2DSharedPtr& scene, bool withPanel, const Texture
 
 int main(int argc, char** argv) {
     uint32_t maxFrames = 0;
+    int32_t targetFps = -1;        // --fps：目标帧率，0 = 不限帧；未指定用引擎缺省
     bool reportJson = false;
     bool staticBackground = false;
     bool dynamicTextureOnly = false;
@@ -220,6 +228,8 @@ int main(int argc, char** argv) {
             showOverlay = true;
         } else if (std::strcmp(argv[index], "--frames") == 0 && index + 1 < argc) {
             maxFrames = static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10));
+        } else if (std::strcmp(argv[index], "--fps") == 0 && index + 1 < argc) {
+            targetFps = static_cast<int32_t>(std::strtol(argv[++index], nullptr, 10));
         } else if (std::strcmp(argv[index], "--help") == 0) {
             std::cout << "BackblurDemo [options]\n"
                          "  --report-json          print statistics JSON and assert acceptance\n"
@@ -233,7 +243,8 @@ int main(int argc, char** argv) {
                          "  --quality off|standard|lowcost   startup quality tier (default standard)\n"
                          "  --no-blur              alias of --quality off\n"
                          "  --overlay              start with the debug overlay visible (F3 toggles)\n"
-                         "  --frames N             stop after N frames\n";
+                         "  --frames N             stop after N frames\n"
+                         "  --fps N                target frame rate, 0 = uncapped (default: engine default)\n";
             return 0;
         }
     }
@@ -250,6 +261,9 @@ int main(int argc, char** argv) {
     engineOptions.maxFrames = maxFrames;
     engineOptions.debugOverlayVisible = showOverlay;
     engineOptions.backdropBlur = quality;
+    if (targetFps >= 0) {
+        engineOptions.targetFPS = targetFps; // 不限帧时测的是渲染 + 提交的真实吞吐
+    }
     EngineSharedPtr engine = std::make_shared<Engine>(engineOptions);
 
     auto scene = engine->getWindow()->scene2D();
@@ -259,14 +273,23 @@ int main(int argc, char** argv) {
         .path = "assets/fonts/MorrowSansCN1.1-Regular.otf",
     }});
 
-    // 帧时间统计（S2 性能验收观测）
-    double totalFrameSeconds = 0.0;
-    uint32_t timedFrameCount = 0;
-    auto frameEndConnection = engine->events().onFrameEnd.connect([&totalFrameSeconds, &timedFrameCount, engine]() {
-        totalFrameSeconds += engine->getFrameState()->deltaTime;
-        ++timedFrameCount;
+    // 逐帧采样帧间隔（相邻两帧起点之间；限帧时含节流等待，不限帧时即渲染 +
+    // 提交的真实耗时）与 CPU 侧帧耗时（帧起点 → 上屏前：更新 + 提交，不含
+    // swap 等待与节流）。--report-json 输出统计
+    std::vector<double> frameMs;
+    std::vector<double> cpuMs;
+    double cpuStart = 0.0;
+    using Clock = std::chrono::steady_clock;
+    const auto sampledFrameState = engine->getFrameState();
+    auto frameBeginConnection = engine->events().onFrameBegin.connect([&frameMs, &cpuStart, sampledFrameState]() {
+        frameMs.push_back(sampledFrameState->deltaTime * 1000.0);
+        cpuStart = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     });
-    (void)frameEndConnection;
+    auto presentConnection = engine->events().onBeforePresent.connect([&cpuMs, &cpuStart]() {
+        cpuMs.push_back((std::chrono::duration<double>(Clock::now().time_since_epoch()).count() - cpuStart) * 1000.0);
+    });
+    (void)frameBeginConnection;
+    (void)presentConnection;
     // 面板滑动（帧起点驱动）与末帧截图（上屏前）的事件连接：Connection 析构即断开，
     // 须存活到 render() 返回
     Observable<>::Connection slideConnection;
@@ -608,7 +631,28 @@ int main(int argc, char** argv) {
         const auto frameState = engine->getFrameState();
         const auto& batchStats = *frameState->batchStatistics;
         const BackdropBlurStats blurStats = engine->getBackdropBlurStats();
-        const double avgFrameMs = timedFrameCount > 0 ? (totalFrameSeconds / timedFrameCount * 1000.0) : 0.0;
+        // 帧间隔统计：跳过启动期（着色器编译 / 字体 / 纹理首传）
+        constexpr size_t kWarmupFrames = 60;
+        double avgMs = 0.0;
+        double p95Ms = 0.0;
+        double maxMs = 0.0;
+        double cpuAvgMs = 0.0;
+        const size_t sampleCount = std::min(frameMs.size(), cpuMs.size());
+        if (sampleCount > kWarmupFrames) {
+            std::vector<double> samples(frameMs.begin() + static_cast<std::ptrdiff_t>(kWarmupFrames),
+                                        frameMs.begin() + static_cast<std::ptrdiff_t>(sampleCount));
+            std::sort(samples.begin(), samples.end());
+            for (const double sample : samples) {
+                avgMs += sample;
+            }
+            avgMs /= static_cast<double>(samples.size());
+            p95Ms = samples[static_cast<size_t>(static_cast<double>(samples.size() - 1) * 0.95)];
+            maxMs = samples.back();
+            for (size_t i = kWarmupFrames; i < sampleCount; ++i) {
+                cpuAvgMs += cpuMs[i];
+            }
+            cpuAvgMs /= static_cast<double>(sampleCount - kWarmupFrames);
+        }
         const uint64_t frames = frameState->frameNumber;
         const uint32_t quads = batchStats.backdropQuadCount;
         const uint32_t blurDraws = batchStats.backdropDrawCallCount;
@@ -629,7 +673,11 @@ int main(int argc, char** argv) {
                   << "\"fullScreenRefreshes\":" << blurStats.fullScreenRefreshes << ","
                   << "\"regionPermille\":" << permille << ","
                   << "\"textureRevisions\":" << dynamicTexture->getRevision() << ","
-                  << "\"avgFrameMs\":" << avgFrameMs << "}" << std::endl;
+                  << "\"avgFrameMs\":" << std::fixed << std::setprecision(3) << avgMs << ","
+                  << "\"p95FrameMs\":" << std::setprecision(3) << p95Ms << ","
+                  << "\"maxFrameMs\":" << std::setprecision(3) << maxMs << ","
+                  << "\"cpuMs\":" << std::setprecision(3) << cpuAvgMs << ","
+                  << "\"measuredFps\":" << std::setprecision(1) << (avgMs > 0.0 ? 1000.0 / avgMs : 0.0) << "}" << std::endl;
 
         // 启动期（字体 / 网格首次就绪）可能带来少量额外重算，缓存类断言按
         // "稳态不再重算"判定：给启动留 2 帧余量

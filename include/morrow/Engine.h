@@ -30,6 +30,11 @@ struct EngineOptions {
     bool enableRequestRender = false;
     int32_t samples = 1;
     uint32_t maxFrames = 0; // 0 = run until the platform window closes
+    /// 渲染循环的目标帧率：每帧结束时把帧间隔补足到 1/targetFPS（按固定节拍
+    /// 推进，长期平均帧率等于目标值）。0 = 不限帧（缺省：帧率由 present /
+    /// 垂直同步决定，与不配置时一致）；需要稳定帧节奏或省电时配置，如 60。
+    /// 运行中可经 Engine::setFPS 调整。
+    int32_t targetFPS = 0;
     bool debugOverlayVisible = false;
     /// 场景 dump（诊断）输出目录：触发 dump 时在此目录生成
     /// scene-dump-<时间戳>-frame-<帧号>.json。为空时按平台取默认
@@ -112,6 +117,8 @@ public:
 
     void addFonts(const std::vector<FontInfo>& fontsUrl);
 
+    /// 运行中调整渲染循环的目标帧率（语义同 EngineOptions::targetFPS；
+    /// 0 = 不限帧）。
     void setFPS(int32_t fps);
 
     /// 背景模糊运行档位（懒重建，见 EngineOptions::backdropBlur）。

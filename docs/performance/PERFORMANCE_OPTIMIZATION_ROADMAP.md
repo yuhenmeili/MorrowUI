@@ -93,7 +93,7 @@
 | R-4 | 布局容器脏标记 | P1 | 运行时 | 静止布局零重排 | 未实施（曾实施已回撤） |
 | R-5 | getComponent / 父 Transform 指针缓存 | P1 | 运行时 | 每帧数千次哈希查找+原子操作归零 | 未实施（曾实施已回撤） |
 | R-6 | 热路径杂项清理（requestRender string 等） | P1 | 运行时 | 消除每帧堆分配 | 未实施（曾实施已回撤） |
-| R-7 | eglSwapInterval 显式化 + FPSController 接线 | P1 | 运行时 | 帧节奏可控、防主线程空转 | 未实施 |
+| R-7 | eglSwapInterval 显式化 + FPSController 接线 | P1 | 运行时 | 帧节奏可控、防主线程空转 | 部分：FPSController 接线 ✅ 2026-12-04（`EngineOptions::targetFPS`，缺省不限帧）；eglSwapInterval 显式化未实施 |
 | T-1 | 字形上传脏矩形化 | P1 | 文本 | 新字帧 4MB 上传 → KB 级 | 未实施（曾实施已回撤） |
 | T-2 | 量产预烘焙 SDF atlas | P2 | 文本 | 运行时零光栅化 | 未实施 |
 | M-1 | 节点创建分配预算收敛（池化/共享 quad/UUID） | P2 | 内存 | 45-60 次分配/节点 → 个位数 | 未实施 |
@@ -340,6 +340,25 @@ UIInstanceData 每实例 6 字段（`SSBOLayoutBuilder.h:32-50`），300 实例 
 1. 显式 `eglSwapInterval(dpy, 1)` 固化 FIFO 语义（防平台默认差异）；
 2. 需要低延迟动效（指针/转速表）时支持 interval=0 + 主循环 pacing——现成 `FPSController` 接上即可（`Engine::render` 帧尾一行调用）；
 3. 评估 3 槽 → 2 槽以钳制主线程超频渲染（省电 + 降延迟上限）。
+
+**进展（2026-12-04，方向 2 的 pacing 部分）**：`FPSController` 接入渲染循环帧尾，
+由 `EngineOptions::targetFPS`（公共配置）控制，`Engine::setFPS` 随之生效：
+
+- 缺省 `targetFPS = 0` = 不限帧，行为与接入前一致（帧率由 present / 垂直同步
+  决定）；配置 N > 0 时每帧补足到 1/N；
+- `FPSController` 改为按固定节拍推进下一帧的目标起点（等待晚醒不再逐帧累加，
+  长期平均帧率等于目标值；落后超过一帧时重新对齐、不追帧），时钟改用
+  `steady_clock`；Windows 上 `sleep_for` 按系统时钟节拍（约 15.6 ms）向上取整，
+  改用高精度等待定时器（`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`，不可用时回退
+  `sleep_for`）；
+- 验证（开发机，240 Hz 屏，独立程序与 `BackblurDemo` 各测一遍）：旧实现目标
+  60 / 120 / 160 FPS 实测约 38 / 58 / 58 FPS；新实现目标 20 ~ 144 FPS 各档均
+  得到相同帧率（偶发的系统级卡顿除外）；
+- 心跳统计的帧率改为四舍五入（限帧精确时帧数 / 时长在目标附近抖动，向上取整
+  会多报 1）；
+- 未做：方向 1（`eglSwapInterval` 显式化）、方向 3（槽数）。节流放在 present
+  之后，不与垂直同步等待叠加；限帧 + 垂直同步两套节拍长期漂移时的帧间隔
+  抖动未在目标板测量。
 
 ---
 

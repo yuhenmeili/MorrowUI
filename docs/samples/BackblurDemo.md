@@ -57,9 +57,14 @@ BackblurDemo --report-json              # 限 5 帧（--panel-slide 为 60 帧�
                                         # JSON 并按模式做验收断言，失败退出码 2
 BackblurDemo --frames N --screenshot    # 第 N 帧画完、上屏前导出帧缓冲
                                         # /data/log/framebuffer<uuid>.png
+BackblurDemo --fps 60 --frames 1200 --report-json   # 按目标帧率限帧，测帧间隔与 CPU 耗时
+BackblurDemo --fps 0 --frames 1200 --report-json    # 不限帧，测真实吞吐
 ```
 
 各专项模式都可叠加 `--quality standard|lowcost` 分别验收。
+
+`--fps N`：渲染循环的目标帧率，`0` 为不限帧；不指定时用引擎缺省（不限帧，
+见下文"帧率与测量"）。
 
 ## 统计字段（--report-json）
 
@@ -73,7 +78,26 @@ BackblurDemo --frames N --screenshot    # 第 N 帧画完、上屏前导出帧�
 | `fullScreenRefreshes` | 累计：其中按整屏刷新的次数（面片移出已算区域） |
 | `regionPermille` | 最近一次刷新的区域面积占屏比（‰），整屏刷新为 1000 |
 | `textureRevisions` | 动态纹理的内容修订号（验证纹理确实在逐帧换内容） |
-| `avgFrameMs` | 帧间隔均值（桌面 GL 含 vsync，仅作方向性参考） |
+| `avgFrameMs` / `p95FrameMs` / `maxFrameMs` | 帧间隔（相邻两帧起点之间，含限帧等待与 swap 等待）的平均 / 95 分位 / 最大值；跳过启动期 60 帧，总帧数不足 61 时为 0 |
+| `cpuMs` | CPU 侧帧耗时（帧起点 → 上屏前：更新 + 提交，不含等待） |
+| `measuredFps` | 1000 / `avgFrameMs` |
+
+## 帧率与测量
+
+- 引擎缺省**不限帧**（`EngineOptions::targetFPS = 0`）：帧率由 present（垂直
+  同步 / 显卡）决定。配置 `targetFPS = N`（或运行中 `Engine::setFPS(N)`）后，
+  每帧结束时 `FPSController` 把帧间隔补足到 1/N：下一帧的目标起点按固定节拍
+  推进，长期平均帧率等于目标值；落后超过一帧（卡顿 / 断点）时重新对齐，不追帧。
+  Windows 上用高精度等待定时器——`sleep_for` 按系统时钟节拍（约 15.6 ms）向上
+  取整，旧实现目标 60 实测不到 40 FPS。
+- 开发机实测（240 Hz 屏，单线程渲染）：目标 20 / 24 / 30 / 40 / 50 / 60 / 75 /
+  90 / 100 / 120 / 144 FPS 均得到相同帧率（无卡顿的运行，均值与目标相差不到
+  0.01 ms）；不限帧时约 240 FPS。偶发的系统级卡顿（数百毫秒）会拉低当次均值，
+  属环境噪声，可由 `maxFrameMs` 识别。
+- 开发机上**帧率不能反映模糊的 GPU 开销**：不限帧时循环被锁在屏幕刷新率上
+  （240 FPS，4.17 ms/帧），CPU 每帧只用 0.5~3.5 ms，模糊开 / 关、各档位帧率相同。
+  GPU 收益须上板用 GPU 计数器对比 `--quality off` 与开启；开发机上用
+  `--report-json` 的 `chainFrames` / `regionPermille` 确认链的工作量。
 
 ## 验收断言（--report-json）
 
@@ -130,6 +154,7 @@ GPU 耗时与带宽折算须在目标 SoC 实测（见刷新解耦提案 §3.8 /
 | `BackdropBlur` | `include/morrow/effects/BackdropBlur.h`、`src/ui/effects/BackdropBlur.cpp` | 组件式 opt-in：`setBlurRadius`（量化到 L0/L1/L2：≤12 / ≤40 / >40 px）/ `setBlurLevel`（连续 0..2，半径动画双层插值）/ `setTintColor` / `setRounding(FollowOwner)`；启用时向共享链提交面片（含 currentClip），关闭时降级为 tint 面板；setter 值真变才请求渲染 |
 | `BackdropBlurStats` | `include/morrow/effects/BackdropBlur.h` | 刷新统计（累计帧数 / 链重算帧数 / 整屏刷新次数 / 最近刷新区域占比） |
 | `Engine` 门面 | `include/morrow/Engine.h` | `EngineOptions::backdropBlur`（启动档位）、`setBackdropBlurEnabled` / `setBackdropBlurQuality`、`getBackdropBlurStats` / `resetBackdropBlurStats` / `invalidateBackdropBlur`（强制下一帧重算）、`dumpFrameBuffer` |
+| `EngineOptions::targetFPS` | `include/morrow/Engine.h` | 渲染循环目标帧率，缺省 0 = 不限帧；`Engine::setFPS` 运行中调整 |
 | `EngineEvents::onBeforePresent` | `include/morrow/EngineEvents.h` | 本帧画完、尚未上屏时通知——帧缓冲回读的时机（`onFrameEnd` 在上屏之后） |
 | `BackdropBlurManager` | `src/ui/effects/BackdropBlurManager.h`（引擎内部） | 单例：判脏（结构签名 + 内容签名）、刷新区域归并、三级 RT 链、面片分组绘制（9-tap tent 上采样 + 双层插值） |
 | shader | `assets/shaders/backdrop*.vert/.frag` | `backdrop_downsample`（降采样）/ `backdrop_kawase`（模糊迭代）/ `backdrop`（tent + 双层插值 + 圆角 + acrylic 混色）/ `backdrop_tint`（降级纯色面板） |
