@@ -45,6 +45,24 @@ bool EGLWindow::initializeIfNeeded() {
     return m_windowInited;
 }
 
+bool EGLWindow::recreate() {
+    if (!m_windowInited) {
+        return initializeIfNeeded();
+    }
+    // 多线程渲染下命令异步执行：先解除当前 surface，并等渲染线程执行完已
+    // 提交的命令，之后再销毁——否则在途的 present / makeCurrent 仍可能引用
+    // 旧 surface。单线程渲染下两步都不产生等待
+    RENDERINGTHREAD->makeCurrent(nullptr);
+    RENDERINGTHREAD->syncRenderThread();
+    terminate();
+    const bool ready = initializeIfNeeded();
+    LOG_I("window {} recreate, ready={}", m_widgetName.c_str(), ready);
+    if (m_recreatedCallback) {
+        m_recreatedCallback(); // 原生窗口句柄已变：平台层刷新句柄登记
+    }
+    return ready;
+}
+
 void EGLWindow::setVisible(bool visible) {
     // widget 树同步显隐：隐藏期间 update/命中测试一并停
     if (auto scene = PlatformWindow::scene2D()) {
@@ -208,6 +226,9 @@ void EGLWindow::terminate()
     }
     m_windowInited = false;
     m_initAttemptCounts = 0;
+    // 窗口已不存在，display 绑定状态一并复位：recreate() 后的 initialize()
+    // 走与首次创建完全相同的路径（配置了 pipeline 时由 initWindow 重新绑定）
+    m_displayBound = false;
 }
 
 int32_t EGLWindow::getWindowSensitivity(WindowMask mask) {

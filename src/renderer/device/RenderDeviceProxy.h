@@ -49,6 +49,8 @@ public:
 
     bool checkSSBOSupport() override;
 
+    void syncRenderThread() override;
+
     void bindPipelineState(const GraphicsPipelineState& state) override;
 
     //----------------------------------------------------------VBO------------------------------------------------

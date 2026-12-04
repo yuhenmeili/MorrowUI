@@ -57,6 +57,10 @@ public:
     ESContextSharedPtr getContext();
 
 private:
+    /// 向输入采集线程登记各窗口的原生句柄表（触摸事件按句柄反查来源窗口）。
+    /// 初始化后登记一次；窗口 recreate() 后句柄变化，再登记一次
+    void registerInputWindowTable();
+
     EGLOperationsQNXSharedPtr m_egl;
     InputEventsManagerSharedPtr m_inputEventsManager;
     std::shared_ptr<QNXInputProvider> m_qnxInputProvider;

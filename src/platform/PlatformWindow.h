@@ -10,6 +10,7 @@
 
 #ifndef PLATFORMWINDOW_H
 #define PLATFORMWINDOW_H
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -30,6 +31,19 @@ public:
     virtual ~PlatformWindow() = default;
 
     virtual bool initializeIfNeeded();
+
+    /// 销毁并重建底层原生窗口与 surface（GL 上下文与 widget 树保持不变）：
+    /// Window::recreate 的实现层虚接口。默认实现适用于桌面平台——窗口对象
+    /// 无需重建，原样返回初始化状态；QNX/EGL 平台由 EGLWindow 覆写。
+    virtual bool recreate() {
+        return isWindowInited();
+    }
+
+    /// recreate() 完成后的通知：重建后原生窗口句柄变化，平台层据此刷新与
+    /// 句柄绑定的登记（QNX 触摸事件的窗口归属表）。缺省不通知。
+    void setRecreatedCallback(std::function<void()> callback) {
+        m_recreatedCallback = std::move(callback);
+    }
 
     virtual bool isWindowShouldClose();
 
@@ -118,6 +132,7 @@ protected:
     std::shared_ptr<BatchManager> m_batchManager;
     std::shared_ptr<Scene2D> m_scene2D;
     WindowEvents m_events;
+    std::function<void()> m_recreatedCallback;
 };
 
 using PlatformWindowSharedPtr = std::shared_ptr<PlatformWindow>;

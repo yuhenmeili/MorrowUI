@@ -47,6 +47,10 @@ bool Window::isScreenVisible() const {
     return m_impl->isScreenVisible();
 }
 
+bool Window::recreate() {
+    return m_impl->recreate();
+}
+
 std::shared_ptr<Scene2D> Window::scene2D() const {
     return m_impl->scene2D();
 }

@@ -73,6 +73,7 @@ enum CommandType {
     Cmd_CreateSSBO,
     Cmd_UpdateSSBO,
     Cmd_CheckSSBOSupport,
+    Cmd_SyncRenderThread,
     Cmd_ReflectSSBOBlock,
     Cmd_DebugDriver,
     Cmd_UpdateSubTexture2D,
@@ -206,6 +207,11 @@ struct CreateSSBOPayload {
 
 struct CheckSSBOSupportPayload {
     std::promise<bool> result;
+};
+
+/// 主线程要求渲染线程执行到此为止：promise 兑现即说明此前提交的命令全部执行完
+struct SyncRenderThreadPayload {
+    std::promise<void> result;
 };
 
 struct ReflectSSBOBlockPayload {
@@ -554,6 +560,22 @@ bool RenderDeviceProxy::checkSSBOSupport() {
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
     return result.get();
+}
+
+void RenderDeviceProxy::syncRenderThread() {
+    if (!m_threaded)
+        return;
+
+    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），按未同步返回
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
+    auto* pl = CMD_BUF.pushNT<SyncRenderThreadPayload>(Cmd_SyncRenderThread);
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::syncRenderThread dropped: command buffer overflow");
+        return;
+    }
+    auto result = pl->result.get_future();
+    submitCurrentBufferAndAdvance();
+    result.get();
 }
 
 SSBOReflectedLayout RenderDeviceProxy::reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) {
@@ -1264,6 +1286,11 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
             case Cmd_CheckSSBOSupport: {
                 auto* pl = static_cast<CheckSSBOSupportPayload*>(p);
                 pl->result.set_value(m_realDevice->checkSSBOSupport());
+                break;
+            }
+            case Cmd_SyncRenderThread: {
+                auto* pl = static_cast<SyncRenderThreadPayload*>(p);
+                pl->result.set_value();
                 break;
             }
             case Cmd_SetScissorRect: {

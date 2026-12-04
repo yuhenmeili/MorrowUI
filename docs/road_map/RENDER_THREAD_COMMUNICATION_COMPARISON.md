@@ -46,8 +46,10 @@
 - **payload 所有权**：shared_ptr 随命令转移（命令槽持引用），执行后转入帧级回收列表
   （`PendingFrame`），`waitFence(timeout=0)` 成功才回 `RecyclePool`
   （VBO 256 / UBO 256 / SSBO 64 / Pixel 16，像素池 fence 后即回）。
-- **回读**：`std::promise` 同步往返命令（`checkSSBOSupport` / `reflectSSBOBlock`），
-  仅启动期能力探测使用。
+- **回读 / 同步**：`std::promise` 同步往返命令——启动期能力探测
+  （`checkSSBOSupport` / `reflectSSBOBlock`），以及两个显式的运行期操作：
+  帧缓冲导出 `dumpFrameBuffer`（诊断截图）与窗口重建前的 `syncRenderThread`
+  （销毁 surface 前等渲染线程执行完在途命令）。均不在逐帧流程里。
 - **单线程模式**：`multithread=false` 时 proxy 方法直调 device，回收走同一条
   PendingFrame/fence 链（单线程=主线程即 GL 线程）。
 - **溢出策略**：Debug assert；Release 丢弃超量命令 + `LOG_E`，帧按部分提交
@@ -157,7 +159,7 @@ CommandStream/CommandBufferQueue，与 MorrowUI 结构同构度最高。**
 | 主线程领先渲染线程 | 最多 2 帧 | ~1 帧（sync/draw 分离） | 由后端线程消化、帧约定 pacing | ~1 帧 | ~1 帧 |
 | payload 所有权 | shared_ptr 随命令转移 → fence 后回池 | 引用计数句柄隐式转移（`Ref<Image>` / CoW Vector） | `BufferDescriptor` + 释放回调 | RT 自有 proxy + 捕获指针 + fence | 共享 native 容器 |
 | GPU 删除安全 | 帧级 PendingFrame + fence | RD per-frame `_to_dispose_of` 槽 | descriptor 回调时机由后端控制 | `FRenderCommandFence` + RT 析构命令 | RT 侧释放 |
-| 回读 | promise 往返（仅启动期能力探测） | sync 命令 + condvar 计数器（任意时点可用，DEBUG 告警） | fence/回读回调 | FlushRenderingCommands（贵，按需） | Readback API（异步回调） |
+| 回读 | promise 往返（启动期能力探测；运行期仅限显式的诊断回读与窗口重建前同步） | sync 命令 + condvar 计数器（任意时点可用，DEBUG 告警） | fence/回读回调 | FlushRenderingCommands（贵，按需） | Readback API（异步回调） |
 | 单线程模式 | 有（直调 + 同一回收链） | 有（thread_model 设置） | 后端线程常驻（可配置 standalone） | 有（No Threaded Rendering） | 有（LegacySingleThreaded） |
 | 并行编码 | 无（单生产者） | 无（单 mutex 生产者） | 无（单生产者） | 有（并行 draw command 生成） | 有（GraphicsJobs 模式） |
 
@@ -174,7 +176,8 @@ CommandStream/CommandBufferQueue，与 MorrowUI 结构同构度最高。**
    descriptor 回调（Filament）——三族等价，关键是「命令执行前数据必有效、
    GPU 完成后才回收」不变量；MorrowUI 用 fence 门控回收池严格满足。
 4. **回读是特例不是常态**：所有引擎都把同步回读收敛到启动探测/显式异步回读，
-   热路径零阻塞。MorrowUI 只在启动探测用 promise——正确用法。
+   热路径零阻塞。MorrowUI 的 promise 往返只用于启动探测与两个显式的非热路径
+   操作（诊断回读、窗口重建前同步）——正确用法。
 5. **单线程模式是标配**：调试、嵌入式、工具场景都需要；MorrowUI 的单线程直调
    与 Godot/Unity 的退化路径语义一致。
 
@@ -198,7 +201,7 @@ CommandStream/CommandBufferQueue，与 MorrowUI 结构同构度最高。**
 | 溢出策略 | Release 丢命令 + 残帧提交 | Filament：溢出即 abort（不提交残帧）；Godot：无界不丢 | UI 命令量距 16MB 很远，风险理论化；若要更稳：P2——溢出时改为「整帧丢弃 + 跳过 present + 强诊断」，比残帧更可控 |
 | 命令分派 | header tag + `switch`（~50 case） | Godot 虚调用；Filament 函数指针 | 当前规模 switch 分支预测友好，保持；命令数过百再函数指针化 |
 | payload 拷贝 | 大块数据 memcpy 进 payload（VBO/UBO 路径） | Godot CoW 句柄零拷贝；Filament descriptor 回调；MorrowUI SSBO 已走持久映射（B2） | SSBO 已解决；VBO/UBO 若实测成热点，可参照 B2 持久映射化或引入 descriptor+回调协议（P2/P3，需 profiling 驱动） |
-| 回读协议 | promise 同步往返 | Godot sync 命令 + 计数器；UE Flush | 仅启动期使用，已是最优实践；若未来出现运行时回读需求（如截图），走 fence + 回调异步化，勿加新同步点 |
+| 回读协议 | promise 同步往返 | Godot sync 命令 + 计数器；UE Flush | 启动期能力探测之外，运行期只用于显式的按需操作：`dumpFrameBuffer`（诊断截图，同步等待渲染线程回读）与 `syncRenderThread`（窗口重建销毁 surface 之前，等在途命令执行完）。二者均不在逐帧流程里，可接受；逐帧的回读需求仍应走 fence + 回调异步化，勿在热路径加同步点 |
 | 多编码器 | 无 | bgfx 多 encoder / Unity GraphicsJobs / UE 并行 | UI 帧命令量小、单生产者够用；远期若出现「单帧命令编码占主线程大头」的 profiling 证据再评估（P3） |
 | 缓冲容量自适应 | 固定 `commandBufferCapacity` | Godot 无界；Filament 定容+高水位统计 | 已有溢出诊断；可加高水位统计辅助量产调参（P3，顺手） |
 

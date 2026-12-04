@@ -5,8 +5,9 @@
 // 光标形态 / framebuffer 查询 / 显隐 / 各窗口事件 / Scene2D 根）归属本
 // 门面，应用经 Engine::getWindow()（主窗口）或 Engine::getWindow(displayId)
 // （物理屏 WindowInfo.displayId）持有。
-// 引擎内部职责——渲染 pass（beginRenderPass 等）、生命周期（terminate）、
-// 原生 surface——仍留在内部实现类（PlatformWindow），不出公共接口。
+// 引擎内部职责——渲染 pass（beginRenderPass 等）、生命周期（terminate；对外
+// 只暴露 recreate）、原生 surface——仍留在内部实现类（PlatformWindow），不出
+// 公共接口。
 //
 
 #ifndef MORROW_WINDOW_H
@@ -54,6 +55,14 @@ public:
 
     /// 窗口在合成器侧是否可见。
     [[nodiscard]] bool isScreenVisible() const;
+
+    /// 销毁并重建底层原生窗口与 surface，GL 上下文与 widget 树保持不变。在
+    /// 隐藏后不会再重新编程 overlay pipeline 的平台栈上，重新显示曾隐藏的
+    /// 窗口之前调用：新窗口走与首次显示完全相同的编程路径。返回 true 表示
+    /// 窗口已就绪、可渲染；重建后的首帧由调用方按需触发（requestRender）。
+    /// 可在渲染循环内调用（多线程渲染下先与渲染线程同步，再销毁旧 surface）。
+    /// 仅 QNX/EGL 平台实现；桌面平台无需重建，原样返回窗口状态。
+    bool recreate();
 
     /// 本窗口的 2D UI 根节点（向其 addChild 搭建各屏界面）。
     [[nodiscard]] std::shared_ptr<Scene2D> scene2D() const;

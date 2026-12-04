@@ -377,6 +377,11 @@ A 屏触摸会按错误坐标系在错误窗口树里找目标；两屏 touchID 
 `EGLWindow` 实现（渲染 pass 与输入换算使用同一套窗口参数）并暴露
 `getScreenWindow()` 句柄；`QNXPlatform::initialize` 在窗口初始化后注册句柄表。
 
+句柄表与窗口重建：`Window::recreate()`（销毁并重建原生窗口与 surface，GL 上下文与
+widget 树不变）之后原生句柄变化，`QNXPlatform` 经窗口的重建回调重新登记句柄表
+（`registerInputWindowTable`）。表的下标即窗口序号：未初始化 / 重建失败的窗口留
+空占位，其后的窗口序号不错位（句柄不匹配的事件仍按既有约定回退主窗口）。
+
 单窗口 / Windows 平台回归评估：`windowIndex` 恒 0 → `sourceWindow == m_window`，
 相机重配参数与渲染 pass 一致（幂等）；WGL 窗口 `getWindowSize()` 返回 {0,0} →
 不触发相机重配，行为与改动前一致。

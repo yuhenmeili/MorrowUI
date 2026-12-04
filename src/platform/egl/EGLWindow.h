@@ -46,6 +46,14 @@ public:
     /// screen window 句柄（触摸事件 SCREEN_PROPERTY_WINDOW 反查归属用）
     screen_window_t getScreenWindow() const { return screen_win; }
 
+    /// Destroy and rebuild the underlying screen window and EGL surface while
+    /// keeping the GL context and widget tree intact. On stacks that never
+    /// re-program a hidden overlay pipeline, call this before showing a
+    /// previously hidden window again: the fresh window repeats the same
+    /// programming path as the verified first show. Returns true when the
+    /// window is ready for rendering.
+    bool recreate() override;
+
     void beginRenderPass(FrameStateSharedPtr frameState) override;
     void updateWidgets(FrameStateSharedPtr frameState) override;
     void commitRenderPass(FrameStateSharedPtr frameState) override;

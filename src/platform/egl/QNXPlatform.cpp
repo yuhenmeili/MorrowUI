@@ -54,13 +54,25 @@ void QNXPlatform::initialize(bool multithread, const RenderDeviceOptions& device
     for (const auto& window : getWindows()) {
         window->initializeIfNeeded();
     }
+    registerInputWindowTable();
+    for (const auto& window : getWindows()) {
+        // recreate() 后原生窗口句柄变化：刷新触摸归属表
+        window->setRecreatedCallback([this]() { registerInputWindowTable(); });
+    }
+    ensureRenderCapabilitiesInitialized();
+}
+
+void QNXPlatform::registerInputWindowTable() {
     // 多屏输入：注册窗口句柄表，采集线程按事件的 SCREEN_PROPERTY_WINDOW
-    // 反查归属窗口（窗口创建时已各自绑定到指定 display）
+    // 反查归属窗口（窗口创建时已各自绑定到指定 display）。表的下标即窗口
+    // 序号：初始化失败（或重建失败）的窗口留空占位，句柄不匹配的事件按
+    // 既有约定回退主窗口
     std::vector<QNXInputProvider::ScreenWindowSource> screenWindows;
     screenWindows.reserve(getWindows().size());
     for (const auto& window : getWindows()) {
         const auto eglWindow = std::dynamic_pointer_cast<EGLWindow>(window);
         if (!eglWindow || !eglWindow->isWindowInited()) {
+            screenWindows.push_back({});
             continue;
         }
         const Vector2 pos = eglWindow->getWindowPosition();
@@ -68,10 +80,7 @@ void QNXPlatform::initialize(bool multithread, const RenderDeviceOptions& device
                                  static_cast<int32_t>(pos.x),
                                  static_cast<int32_t>(pos.y)});
     }
-    if (!screenWindows.empty()) {
-        m_qnxInputProvider->setScreenWindows(screenWindows);
-    }
-    ensureRenderCapabilitiesInitialized();
+    m_qnxInputProvider->setScreenWindows(screenWindows);
 }
 
 bool QNXPlatform::beginFrame(FrameStateSharedPtr frameState) {
