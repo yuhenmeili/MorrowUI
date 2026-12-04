@@ -90,6 +90,8 @@ private:
     EGLOperationsQNXSharedPtr m_platform;
     std::string m_widgetName;  // WindowInfo::name，初始化失败日志用
     int32_t m_displayId = 0;
+    int32_t m_pipeline = -1;
+    bool m_displayBound = false;
     int32_t m_zorder = 0;
     Vector2 m_windowPosition = {0.0f, 0.0f};
     Vector2 m_windowSize = {0.0f, 0.0f};

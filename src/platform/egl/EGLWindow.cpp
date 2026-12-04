@@ -20,6 +20,7 @@ EGLWindow::EGLWindow(EGLOperationsQNXSharedPtr platform, const WindowInfo& windo
 {
     m_widgetName = windowInfo.name;
     m_displayId = windowInfo.displayId;
+    m_pipeline = windowInfo.pipeline;
     m_zorder = windowInfo.zorder;
     m_windowAlpha = static_cast<int32_t>(windowInfo.alpha * 255.0f);
     m_winSensitivity = windowInfo.sensitivity;
@@ -63,7 +64,11 @@ void EGLWindow::setVisible(bool visible) {
 void EGLWindow::initialize()
 {
     if(m_initAttemptCounts <= 3) {
-        if (EXIT_SUCCESS == initWindow() && EXIT_SUCCESS == initDisplay() && EXIT_SUCCESS == initSurface()) {
+        // A manual pipeline binds the display inside initWindow, before the
+        // buffers. Setting DISPLAY again would invalidate that pipeline.
+        if (EXIT_SUCCESS == initWindow()
+            && (m_displayBound || EXIT_SUCCESS == initDisplay())
+            && EXIT_SUCCESS == initSurface()) {
             m_windowInited = true;
         } else {
             LOG_I("window {} init failed", m_widgetName.c_str());
@@ -95,7 +100,36 @@ int32_t EGLWindow::initWindow()
         screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_SENSITIVITY, &eglSensitivity);
     }
     screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_FORMAT, (const int32_t[]) {SCREEN_FORMAT_RGBA8888});
-    screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_USAGE, (const int32_t[]) {SCREEN_USAGE_OPENGL_ES3});
+    if (m_pipeline >= 0) {
+        // Buffer matches the window: no scale and no rotation.
+        int32_t pixelSize[2] = {static_cast<int32_t>(m_windowSize.x), static_cast<int32_t>(m_windowSize.y)};
+        int32_t sourcePos[2] = {0, 0};
+        const int32_t rotation = SCREEN_ROTATION_NONE;
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_BUFFER_SIZE, pixelSize);
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_SOURCE_SIZE, pixelSize);
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_SOURCE_POSITION, sourcePos);
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_ROTATION, &rotation);
+
+        int32_t usage = 0;
+        if (screen_get_window_property_iv(screen_win, SCREEN_PROPERTY_USAGE, &usage) != 0) {
+            usage = 0;
+        }
+        usage |= SCREEN_USAGE_OPENGL_ES3 | SCREEN_USAGE_OVERLAY;
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_USAGE, &usage);
+
+        // screen.h: set DISPLAY before PIPELINE. Setting DISPLAY invalidates PIPELINE.
+        if (initDisplay() != EXIT_SUCCESS) {
+            LOG_I("bind display before pipeline {} failed", m_pipeline);
+            return EXIT_FAILURE;
+        }
+        m_displayBound = true;
+        if (screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_PIPELINE, &m_pipeline) != 0) {
+            LOG_I("set pipeline {} failed", m_pipeline);
+            return EXIT_FAILURE;
+        }
+    } else {
+        screen_set_window_property_iv(screen_win, SCREEN_PROPERTY_USAGE, (const int32_t[]) {SCREEN_USAGE_OPENGL_ES3});
+    }
 
     rc = screen_create_window_buffers(screen_win, 2);
     if (rc) {

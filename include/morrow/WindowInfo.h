@@ -61,6 +61,12 @@ struct WindowInfo {
     int32_t displayId = 3;
     int32_t zorder = 4000;
     WindowMask sensitivity = WindowMask::SCREEN_SENSITIVITY_MASK_ALWAYS;
+    // <0: Screen assigns the pipeline (existing path). >=0: before creating
+    // window buffers, bind DISPLAY, OR SCREEN_USAGE_OVERLAY into the current
+    // usage, then set PIPELINE to this id. Buffer size matches the window.
+    // This field changes sizeof(WindowInfo): rebuild the engine library and
+    // clients together.
+    int32_t pipeline = -1;
 };
 
 using WindowInfoSharedPtr = std::shared_ptr<WindowInfo>;
