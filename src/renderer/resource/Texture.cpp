@@ -61,11 +61,18 @@ Texture::Texture(ImageType imageType) {
 
 Texture::~Texture() {
     LOG_I("cleanupGPU texture {}", getImageInfo().c_str());
-    if (m_textureHandle.isValid()) {
-        RENDERINGTHREAD->deleteTexture2D(m_textureHandle);
+    // 销毁顺序防护（同 ~VertexArray）：引擎关闭后渲染线程 / 纹理管理器可能已先行
+    // 拆除（如静态缺省纹理要到进程退出阶段才析构），此时 GPU 资源已随设备销毁，
+    // 跳过删除与注销即可。
+    auto& globalObject = GlobalObject::getInstance();
+    const auto renderingThread = globalObject.getRenderingThread();
+    if (m_textureHandle.isValid() && renderingThread && renderingThread->getDevice()) {
+        renderingThread->getDevice()->deleteTexture2D(m_textureHandle);
     }
     m_textureInfo->textureDataRawPtr = nullptr;
-    GlobalObject::getInstance().getTextureManager()->removeTexture(m_uniqueID);
+    if (const auto textureManager = globalObject.getTextureManager()) {
+        textureManager->removeTexture(m_uniqueID);
+    }
 }
 
 Texture& Texture::setImageUrl(const std::string& imageUrl) {
