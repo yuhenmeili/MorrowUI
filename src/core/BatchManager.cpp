@@ -81,39 +81,40 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
     const uint32_t drawCallsBeforeBatches = frameState->drawCallCount;
 
     // ---- 渲染所有批次 ----
-    // 背景模糊分段（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.1）：本帧存在活跃模糊
-    // 面片时，underlay 批次与边界层以下的普通批次先画进 backdrop RT，链与回屏
-    // 合成之后剩余批次再上屏；无模糊场景走下方原有单段路径，批次统计与 GPU
-    // 状态完全不变。
+    // 背景模糊（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.1；刷新解耦见
+    // docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md）：本帧存在活跃
+    // 模糊面片时，边界以下内容属于模糊源。只有链需要重算时（判脏），才把与刷新
+    // 区域相交的边界以下批次画进 backdrop RT 并跑链；clean 帧不碰 RT。
+    // 屏幕路径与无模糊路径完全一致：背景直绘，模糊面片夹在边界以下与边界以上
+    // 批次之间——不再经 backdrop RT 回屏合成，背景（含视频）每帧照常刷新。
     auto& backdropBlur = BackdropBlurManager::getInstance();
-    bool segmented = false;
-    if (backdropBlur.isFrameActive()) {
-        // S2 脏标记（§5.5）：backdrop 段内容未变（批次结构等价 + 版本号聚合
-        // 签名一致）时跳过 3a/3b——不绑定 RT、不重画 backdrop 批次、不跑链，
-        // 仅重绘 3c（回屏合成 + 面片 + 前景）。必须先于 beginBackdropPass
-        // 计算（其绑定决策读取该结果）。
-        const bool backdropDirty = backdropBlur.computeBackdropDirty(m_batches, frameState);
-        segmented = backdropBlur.beginBackdropPass(frameState);
-        if (segmented) {
-            const int32_t boundaryLayer = backdropBlur.getBoundaryLayer();
-            if (backdropDirty) {
-                for (auto& batch : m_batches) {
-                    if (batch.isUnderlay || batch.displayLayer < boundaryLayer) {
-                        drawBatch(frameState, batch, projectionMatrix);
-                    }
-                }
-            }
-            backdropBlur.renderBackdropChain(frameState);
-            for (auto& batch : m_batches) {
-                if (!batch.isUnderlay && batch.displayLayer >= boundaryLayer) {
-                    drawBatch(frameState, batch, projectionMatrix);
-                }
+    const bool segmented = backdropBlur.isFrameActive();
+    const int32_t boundaryLayer = segmented ? backdropBlur.getBoundaryLayer() : 0;
+
+    if (segmented && backdropBlur.beginBackdropPass(frameState, m_batches)) {
+        // underlay 恒属 backdrop 段（§8.2）
+        for (auto& batch : m_batches) {
+            if (batch.isUnderlay || batch.displayLayer < boundaryLayer) {
+                renderBatchToBackdrop(frameState, batch, projectionMatrix);
             }
         }
+        backdropBlur.endBackdropPass(frameState);
     }
-    if (!segmented) {
+
+    // ── 屏幕路径 ──
+    // underlay（阴影等底层效果）先绘制，保证被普通项正确覆盖
+    for (auto& batch : m_batches) {
+        if (!segmented || batch.isUnderlay || batch.displayLayer < boundaryLayer) {
+            renderBatch(frameState, batch, projectionMatrix);
+        }
+    }
+    if (segmented) {
+        // 模糊面片：采样本帧新算或缓存的链纹理，不透明替换其下的清晰背景
+        backdropBlur.renderBlurQuads(frameState);
         for (auto& batch : m_batches) {
-            drawBatch(frameState, batch, projectionMatrix);
+            if (!batch.isUnderlay && batch.displayLayer >= boundaryLayer) {
+                renderBatch(frameState, batch, projectionMatrix);
+            }
         }
     }
     RENDERINGTHREAD->setScissorRect(false, 0, 0, 0, 0);
@@ -124,13 +125,35 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
 }
 
 // ---------------------------------------------------------------------------
-// 单批次绘制：renderBatches 各分段共用的循环体（统计口径与原实现一致）
+// 单批次绘制
 // ---------------------------------------------------------------------------
-void BatchManager::drawBatch(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix) {
-    auto& statistics = *frameState->batchStatistics;
+void BatchManager::renderBatch(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix) {
     if (batch.materials.empty()) return;
     applyClipRect(frameState, batch.clipRect);
+    drawBatch(frameState, batch, projectionMatrix);
+}
 
+void BatchManager::renderBatchToBackdrop(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix) {
+    if (batch.materials.empty()) return;
+    auto& backdropBlur = BackdropBlurManager::getInstance();
+    const uint32_t regionMask = backdropBlur.regionMaskForBatch(batch);
+    if (regionMask == 0) {
+        return; // 整批都在刷新区域之外
+    }
+    for (size_t region = 0; region < backdropBlur.getRefreshRegionCount(); ++region) {
+        if ((regionMask & (1u << region)) == 0) {
+            continue;
+        }
+        // scissor = 批次裁剪 ∩ 区域；交为空说明该批次在此区域内不可见
+        if (!backdropBlur.applyRegionClip(batch.clipRect, region)) {
+            continue;
+        }
+        drawBatch(frameState, batch, projectionMatrix);
+    }
+}
+
+void BatchManager::drawBatch(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix) {
+    auto& statistics = *frameState->batchStatistics;
     if (frameState->isSSBOSupport && batch.isSSBOShader && batch.materials.size() > 1) {
         ++statistics.ssboBatchCount;
         renderSSBOBatch(frameState, batch);

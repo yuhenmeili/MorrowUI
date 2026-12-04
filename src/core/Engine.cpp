@@ -202,6 +202,25 @@ BackdropBlurQuality Engine::getBackdropBlurQuality() const {
     return BackdropBlurManager::getInstance().getQuality();
 }
 
+void Engine::invalidateBackdropBlur() {
+    BackdropBlurManager::getInstance().invalidate();
+}
+
+const BackdropBlurStats& Engine::getBackdropBlurStats() const {
+    return BackdropBlurManager::getInstance().getStats();
+}
+
+void Engine::resetBackdropBlurStats() {
+    BackdropBlurManager::getInstance().resetStats();
+}
+
+void Engine::dumpFrameBuffer(int32_t rectX, int32_t rectY, int32_t rectWidth, int32_t rectHeight) const {
+    if (!m_frameState) {
+        return;
+    }
+    RENDERINGTHREAD->dumpFrameBuffer(0, 0, m_frameState->framebufferWidth, m_frameState->framebufferHeight, rectX, rectY, rectWidth, rectHeight, 4);
+}
+
 FrameStateSharedPtr Engine::getFrameState() const {
     return m_frameState;
 }
@@ -330,6 +349,9 @@ void Engine::render() {
             m_debugPlane->update(m_frameState);
         }
 #endif
+        // 本帧已画完、尚未上屏：默认帧缓冲仍是本帧内容，回读类工作
+        //（dumpFrameBuffer 等）在此执行
+        m_events.onBeforePresent.notify();
         m_platform->endFrame();
 
         callAfterRenderFunctions();
@@ -396,6 +418,7 @@ void Engine::updateFrameState() {
     m_frameState->debugWidgetsAfterAnimate.clear();
     m_frameState->drawCallCount = 0;
     if (m_frameState->batchStatistics) m_frameState->batchStatistics->reset();
+    m_frameState->screenRenderTarget = HwRenderTarget{0};
     m_frameState->batchManager = nullptr;
     m_frameState->ssboManager = GlobalObject::getInstance().getSSBOManager();
 }

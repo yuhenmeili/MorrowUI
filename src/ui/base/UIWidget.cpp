@@ -3,12 +3,9 @@
 //
 
 #include "morrow/base/UIWidget.h"
+#include "ScreenBounds.h"
 #include "morrow/base/Transform.h"
 #include "morrow/scene3d/FrameState.h"
-
-#include <algorithm>
-#include <array>
-#include <limits>
 
 namespace morrow {
 UIWidget::UIWidget(bool createRenderComponents)
@@ -32,33 +29,7 @@ std::shared_ptr<Transform> UIWidget::getTransform() const {
 }
 
 Math::Rect UIWidget::getWorldSpaceAABB() const {
-    const auto transform = getTransform();
-    if (!transform)
-        return Math::Rect(0.0f, 0.0f, 0.0f, 0.0f);
-
-    const Matrix4& worldMatrix = transform->getWorldMatrix();
-    const Vector3 size = transform->getSize();
-    const float halfW = size.x * 0.5f;
-    const float halfH = size.y * 0.5f;
-    std::array<Vector3, 4> corners = {
-        Vector3(-halfW, -halfH, 0.0f),
-        Vector3(-halfW, halfH, 0.0f),
-        Vector3(halfW, -halfH, 0.0f),
-        Vector3(halfW, halfH, 0.0f),
-    };
-
-    float minX = std::numeric_limits<float>::max();
-    float minY = std::numeric_limits<float>::max();
-    float maxX = std::numeric_limits<float>::lowest();
-    float maxY = std::numeric_limits<float>::lowest();
-    for (auto& corner : corners) {
-        corner.apply(worldMatrix);
-        minX = std::min(minX, corner.x);
-        minY = std::min(minY, corner.y);
-        maxX = std::max(maxX, corner.x);
-        maxY = std::max(maxY, corner.y);
-    }
-    return Math::Rect(minX, minY, maxX, maxY);
+    return transformWorldBounds(getTransform());
 }
 
 Math::Rect UIWidget::getScreenSpaceAABB() const {
@@ -78,16 +49,7 @@ Math::Rect UIWidget::getScreenSpaceAABB() const {
         screenSize = rootTransform->getSize();
     }
 
-    // 世界角点 → 输入坐标系：X 平移半宽，Y 翻转向下。Y 映射单调递减，
-    // min/max 交换角色后仍是外接矩形。
-    const Math::Rect worldBounds = getWorldSpaceAABB();
-    const float halfScreenW = screenSize.x * 0.5f;
-    const float halfScreenH = screenSize.y * 0.5f;
-    return Math::Rect(
-        worldBounds.Min.x + halfScreenW,
-        halfScreenH - worldBounds.Max.y,
-        worldBounds.Max.x + halfScreenW,
-        halfScreenH - worldBounds.Min.y);
+    return worldBoundsToScreen(getWorldSpaceAABB(), screenSize);
 }
 
 void UIWidget::setClipChildren(bool clip) {

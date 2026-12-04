@@ -46,6 +46,9 @@ public:
 
     bool hasTexture(const std::string& name) const;
 
+    /// 是否绑定了任何纹理。背景模糊只需为带纹理的渲染项计算内容签名与包围盒。
+    [[nodiscard]] bool hasTextures() const { return !m_textureMap.empty(); }
+
     // Vector相关方法
     void setVector(const std::string& name, const Vector2& value);
 
@@ -138,6 +141,17 @@ public:
     /// Rendering fingerprint including material state and referenced textures.
     uint64_t getRenderRevisionHash() const;
 
+    /// 纹理内容签名：各绑定 Texture 的身份与内容修订号（同一 Texture 换帧内容 →
+    /// 签名变化）。只含纹理这一项，不折叠 uniform / 管线状态，便于调用方对
+    /// "内容换帧"单独处理（如按区域豁免）。
+    uint64_t getTextureContentSignature() const;
+
+    /// 包围盒余量（屏幕像素）：shader 内的顶点位移会超出 Transform 尺寸时，由组件
+    /// 声明超出量，供背景模糊的区域 / 相交判定外扩渲染项包围盒。默认 0。
+    void setBoundsMargin(float pixels);
+
+    [[nodiscard]] float getBoundsMargin() const { return m_boundsMargin; }
+
     /// Compatibility alias for existing callers.
     uint64_t getRevision() const;
 
@@ -181,6 +195,7 @@ private:
     std::string m_fragmentShaderResource;
     uint64_t m_batchCompatibilityRevision = 1;
     uint64_t m_uniformRevision = 1;
+    float m_boundsMargin = 0.0f;
     mutable uint64_t m_cachedBatchCompatibilityRevision = 0;
     mutable uint64_t m_cachedBatchCompatibilityHash = 0;
     SSBOLayoutComponentSharedPtr m_ssboLayout;

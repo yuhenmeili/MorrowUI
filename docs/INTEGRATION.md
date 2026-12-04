@@ -40,7 +40,7 @@ target_link_libraries(your_app PRIVATE morrow)
 
 | 域 | 头（省略 `morrow/` 前缀） | 说明 |
 | --- | --- | --- |
-| 引擎入口 | `Engine.h`、`Window.h`、`WindowEvents.h`、`EngineEvents.h`、`WindowInfo.h`、`FontInfo.h`、`RenderDeviceOptions.h`、`version.h` | 生命周期、窗口配置（`WindowInfo`）、窗口门面（`Engine::getWindow()` / `getWindow(displayId)` → `Window`：清屏色/剪贴板/光标/帧尺寸/显隐/各窗口事件/`scene2D()`）、字体注册（`FontInfo` + `Engine::addFonts`）、背景模糊运行时开关、原始键盘与帧尺寸事件（EngineEvents 仅转播主窗口） |
+| 引擎入口 | `Engine.h`、`Window.h`、`WindowEvents.h`、`EngineEvents.h`、`WindowInfo.h`、`FontInfo.h`、`RenderDeviceOptions.h`、`version.h` | 生命周期、窗口配置（`WindowInfo`）、窗口门面（`Engine::getWindow()` / `getWindow(displayId)` → `Window`：清屏色/剪贴板/光标/帧尺寸/显隐/各窗口事件/`scene2D()`）、字体注册（`FontInfo` + `Engine::addFonts`）、背景模糊运行时开关与刷新统计（`getBackdropBlurStats` / `invalidateBackdropBlur`）、帧缓冲导出（`dumpFrameBuffer`）、帧事件（`onFrameBegin` / `onBeforePresent` / `onFrameEnd`）、原始键盘与帧尺寸事件（EngineEvents 仅转播主窗口） |
 | UI 树与控件 | `base/UIWidget.h`、`base/Scene2D.h`、`base/{Transform,Interaction,Shadow,TouchEvent}.h`、`elements/MR*.h`、`layout/*.h`、`controllers/OrbitController.h`、`helpers/Tween.h` | 全部 MR* 控件、布局容器、Tween 动画；UI 挂载经 `Window::scene2D()`（`engine->getWindow()`） |
 | 事件 | `base/EventDispatcher.h`、`core/Observable.h` | 事件分发与可观察对象 |
 | 资源 | `Texture.h`、`Material.h`、`DriverEnums.h`、`ResourceHandle.h`、`StaticAtlasManager.h`、`atlas/TextureAtlas.h` | 纹理加载/内存构造/更新、材质参数、自研枚举与 Hw 句柄 |
@@ -91,7 +91,7 @@ material->setFloat("u_alpha", 0.8f);
 | --- | --- | --- |
 | 控件外观 | `button`、`texture_button`、`image_normal`、`default_color`、`default_image`、`progress_bar`、`shadow`、`font`、`font_shadow` | 按钮族、MRImage、图元、进度条、Shadow、文本 |
 | 动画与特效 | `bounce`、`anchor_point_scale`、`brake_pedal`、`flowing_light`、`frame_animation`、`gears_iris`、`gears_opening`、`gears_select`、`gears_shine`、`canvas_modulate`、`image_text_debug` | 对应 MR* 特效控件与调试叠加 |
-| 引擎内部 pass | `backdrop`、`backdrop_composite`、`backdrop_downsample`、`backdrop_kawase`、`backdrop_tint`、`image_oes`、`particle_cpu`、`particle_gpu`、`gltf_pbr`、`gltf_unlit`、`scene3d_display`、`text_postprocess` | 背景模糊链、OES 外部纹理、粒子、GLTF 材质、3D 显示、文本后处理（随控件/子系统自动使用） |
+| 引擎内部 pass | `backdrop`、`backdrop_downsample`、`backdrop_kawase`、`backdrop_tint`、`image_oes`、`particle_cpu`、`particle_gpu`、`gltf_pbr`、`gltf_unlit`、`scene3d_display`、`text_postprocess` | 背景模糊链、OES 外部纹理、粒子、GLTF 材质、3D 显示、文本后处理（随控件/子系统自动使用） |
 
 契约规则：
 

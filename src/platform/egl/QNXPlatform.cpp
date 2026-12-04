@@ -103,13 +103,13 @@ void QNXPlatform::commitRenderPass(FrameStateSharedPtr frameState) {
 
 void QNXPlatform::beginContentPass(FrameStateSharedPtr frameState) {
     if (m_mirrorActive) {
-        m_presentStage->beginContentPass();
+        m_presentStage->beginContentPass(frameState);
     }
 }
 
 void QNXPlatform::endContentPass(FrameStateSharedPtr frameState) {
     if (m_mirrorActive) {
-        m_presentStage->endContentPass();
+        m_presentStage->endContentPass(frameState);
     }
 }
 

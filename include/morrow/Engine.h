@@ -124,6 +124,15 @@ public:
 
     [[nodiscard]] BackdropBlurQuality getBackdropBlurQuality() const;
 
+    /// 显式使背景模糊缓存失效：下一渲染帧强制重算。给引擎看不到的内容变化
+    /// 留的逃逸口（如生产者原地写 OES 缓冲、应用没有逐帧调 setTextureData）。
+    void invalidateBackdropBlur();
+
+    /// 背景模糊刷新统计（累计；验收断言与性能定位用）。
+    [[nodiscard]] const BackdropBlurStats& getBackdropBlurStats() const;
+
+    void resetBackdropBlurStats();
+
     EngineEvents& events();
 
     /// 主线程一次性任务队列（worker → Engine 主线程）。
@@ -136,6 +145,11 @@ public:
     [[nodiscard]] bool isDebugOverlayVisible() const;
 
     void render();
+
+    /// 把默认帧缓冲的一块区域存成 PNG（/data/log/framebuffer<uuid>.png）。
+    /// 须在渲染帧内、上屏之前调用（EngineEvents::onBeforePresent）。放在 Engine
+    /// 上是因为渲染设备只在引擎内部取得到，宿主无法直接访问。
+    void dumpFrameBuffer(int32_t rectX, int32_t rectY, int32_t rectWidth, int32_t rectHeight) const;
 
     /// 场景 dump（诊断）：遍历所有窗口 Scene2D 树，把每个 Widget 的类型/
     /// 名称/显隐/变换/组件列表/控件详情写成 JSON 到 directory（为空用

@@ -38,7 +38,7 @@ void PresentStage::setContentSize(int32_t width, int32_t height) {
     m_contentHeight = height;
 }
 
-void PresentStage::beginContentPass() {
+void PresentStage::beginContentPass(FrameStateSharedPtr frameState) {
     if (m_contentWidth <= 0 || m_contentHeight <= 0) {
         return;
     }
@@ -49,9 +49,16 @@ void PresentStage::beginContentPass() {
         m_contentRT.resize(m_contentWidth, m_contentHeight);
     }
     RENDERINGTHREAD->bindRenderTarget(m_contentRT.getRenderTarget());
+    if (frameState) {
+        // 内容 RT 即本帧的"屏幕"：背景模糊链跑完后要回到这里而不是 FBO 0
+        frameState->screenRenderTarget = m_contentRT.getRenderTarget();
+    }
 }
 
-void PresentStage::endContentPass() {
+void PresentStage::endContentPass(FrameStateSharedPtr frameState) {
+    if (frameState) {
+        frameState->screenRenderTarget = HwRenderTarget{0};
+    }
     if (!m_contentRTCreated) {
         return;
     }

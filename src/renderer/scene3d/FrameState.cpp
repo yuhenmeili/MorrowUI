@@ -33,6 +33,7 @@ FrameState& FrameState::operator=(const FrameState& other) {
     framebufferWidth = other.framebufferWidth;
     framebufferHeight = other.framebufferHeight;
     clearColor = other.clearColor;
+    screenRenderTarget = other.screenRenderTarget;
     drawCallCount = other.drawCallCount;
     fps = other.fps;
     isSSBOSupport = other.isSSBOSupport;

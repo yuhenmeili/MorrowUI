@@ -4,6 +4,7 @@
 
 #include "morrow/Material.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <utility>
@@ -551,18 +552,38 @@ void Material::collectParamNames(std::vector<std::string>& out) const {
     }
 }
 
+namespace {
+// 单个纹理绑定的身份 + 内容修订哈希。unordered_map 遍历序不稳定，逐项独立哈希
+// 后由调用方异或折叠（与 getBatchCompatibilityHash 的纹理部分同法）。
+uint64_t textureEntryHash(const std::string& name, const TextureSharedPtr& texture) {
+    uint64_t textureHash = static_cast<uint64_t>(std::hash<std::string>{}(name));
+    textureHash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture.get())) + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
+    if (texture) {
+        textureHash ^= texture->getRevision() + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
+    }
+    return textureHash;
+}
+}  // namespace
+
 uint64_t Material::getRenderRevisionHash() const {
     uint64_t hash = m_batchCompatibilityRevision;
     hash ^= m_uniformRevision + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
     for (const auto& [name, texture] : m_textureMap) {
-        uint64_t textureHash = static_cast<uint64_t>(std::hash<std::string>{}(name));
-        textureHash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture.get())) + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
-        if (texture) {
-            textureHash ^= texture->getRevision() + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
-        }
-        hash ^= textureHash;
+        hash ^= textureEntryHash(name, texture);
     }
     return hash;
+}
+
+uint64_t Material::getTextureContentSignature() const {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const auto& [name, texture] : m_textureMap) {
+        hash ^= textureEntryHash(name, texture);
+    }
+    return hash;
+}
+
+void Material::setBoundsMargin(float pixels) {
+    m_boundsMargin = std::max(pixels, 0.0f);
 }
 
 uint64_t Material::getRevision() const {

@@ -73,21 +73,34 @@ void BackdropBlur::update(FrameStateSharedPtr frameState) {
     frameState->batchManager->addRenderable(m_tintMaterial, meshFilter, transform, frameState->currentClip, false);
 }
 
+// 面片参数 setter：值真变才改状态并请求渲染。面片参数只进顶点数据，不触碰
+// 属主材质 / Transform，按需渲染模式下必须显式唤醒渲染循环。
 void BackdropBlur::setBlurRadius(float radius) {
-    m_blurRadius = std::max(radius, 0.0f);
+    const float clamped = std::max(radius, 0.0f);
+    if (!m_explicitLevel && m_blurRadius == clamped) {
+        return;
+    }
+    m_blurRadius = clamped;
     m_explicitLevel = false;
+    REQUESTRENDER;
 }
 
 void BackdropBlur::setBlurLevel(float level) {
+    if (m_explicitLevel && m_blurLevel == level) {
+        return;
+    }
     m_blurLevel = level;
     m_explicitLevel = true;
-    // 层级动画不触碰材质 / Transform，按需渲染模式下需要显式唤醒渲染循环
     REQUESTRENDER;
 }
 
 void BackdropBlur::setTintColor(const Vector4& color) {
+    if (m_tintColor == color) {
+        return;
+    }
     m_tintColor = color;
     m_tintMaterial->setVector("tintColor", m_tintColor);
+    REQUESTRENDER;
 }
 
 void BackdropBlur::setTintColor(float r, float g, float b, float a) {
@@ -95,13 +108,22 @@ void BackdropBlur::setTintColor(float r, float g, float b, float a) {
 }
 
 void BackdropBlur::setRounding(float rounding) {
-    m_rounding = std::max(rounding, 0.0f);
+    const float clamped = std::max(rounding, 0.0f);
+    if (!m_roundingFollowOwner && m_rounding == clamped) {
+        return;
+    }
+    m_rounding = clamped;
     m_roundingFollowOwner = false;
     m_tintMaterial->setFloat("rounding", m_rounding);
+    REQUESTRENDER;
 }
 
 void BackdropBlur::setRoundingFollowOwner(bool follow) {
+    if (m_roundingFollowOwner == follow) {
+        return;
+    }
     m_roundingFollowOwner = follow;
+    REQUESTRENDER;
 }
 
 } // namespace morrow

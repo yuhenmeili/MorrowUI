@@ -214,9 +214,9 @@ Application
 Engine 对外面位于 `include/morrow/Engine.h`：`EngineOptions`（窗口、线程模式、
 按需渲染、调试覆盖层、场景 dump 目录与信号开关、渲染设备配置
 `RenderDeviceOptions`，以及启动成本项——默认字体跳过/异步预读、字形图集
-初始尺寸、背景模糊启动档位）、`EngineEvents`（`onFrameBegin`/`onFrameEnd`/
-`onRawKeyboardInput`/`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、
-字体注册（`addFonts`）、背景模糊运行档位、调试覆盖层开关、场景 dump
+初始尺寸、背景模糊启动档位）、`EngineEvents`（`onFrameBegin`/`onBeforePresent`/
+`onFrameEnd`/`onRawKeyboardInput`/`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、
+字体注册（`addFonts`）、背景模糊运行档位与刷新统计、调试覆盖层开关、场景 dump
 （`writeSceneDump` / `requestSceneDump`）等运行时 API；
 实现成员以前向声明隐藏，Window/Platform 类型不出公共面（单窗口假设）。
 
@@ -590,23 +590,31 @@ fence。桌面 GL ≥ 4.4 与 QNX（ES 3.2 目标）均为核心 API，无回退
 - **半径分级量化**：≤12px → L0（轻）、≤40px → L1（中）、>40px → L2（重）；
   `setBlurLevel(0..2)` 用整数层级 + 小数双层混合支持半径动画——层级固定、
   链不变，只动画采样混合因子。
-- **分段渲染**：分段边界取本帧全部模糊面片的最小 `displayLayer`。渲染帧内依次完成：
+- **分段渲染**：分段边界取本帧全部模糊面片的最小 `displayLayer`。屏幕永远按
+  "无模糊路径"直绘，模糊是屏幕内容的按需缓存（设计与实施记录见
+  [road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)）：
 
   ```text
-  （脏时）绘制边界以下批次 → 全分辨率 backdrop RT
-  （脏时）逐级降采样 + Kawase 迭代 → L0/L1/L2 模糊链
-  （每帧）backdrop RT 拷回默认帧缓冲
+  （判脏时）与刷新区域相交的边界以下批次 → ½ 分辨率 backdrop RT（按区域 scissor）
+  （判脏时）降采样 + Kawase 迭代 → L0/L1/L2 模糊链（算到本帧所需的最大层级）
+  （每帧）边界以下批次直绘屏幕
           → 按（层级， clipRect）分组合并绘制模糊面片（每层级 ≤1 次 draw）
           → 绘制边界以上普通批次
   ```
 
   模糊源只包含边界以下内容：模糊面板之间不会互相出现在对方的模糊背景里，
-  既有 painter's order 语义不变。
-- **脏签名缓存**：批次结构 + 聚合的 Transform/Material/Mesh 版本号构成签名；
-  静态背景下降采样与迭代整帧跳过，只有面片合成执行。
+  既有 painter's order 语义不变。边界以下的内容每帧照常直绘屏幕（玻璃之下的
+  视频流不会被模糊缓存冻结）。`MR3DSceneView` 的画面在 update 阶段直绘屏幕，
+  不进模糊源。
+- **脏签名缓存**：签名分两路。结构签名覆盖批次结构 / Transform / Material /
+  Mesh 版本，任何一项变化即重算；内容签名只收纹理内容修订号，且只计入落在
+  玻璃影响区内的项——玻璃之外的视频换帧不触发重算。判脏时也只渲染各面片按
+  层级外扩余量后归并出的刷新区域（上限 8 块），不画整屏。刷新统计经
+  `Engine::getBackdropBlurStats` 读取，`Engine::invalidateBackdropBlur` 强制
+  下一帧重算。
 - **档位与资源**：`EngineOptions::backdropBlur`（Off / Standard / LowCost）
   选择基准链（Standard：1/2、1/4、1/8；LowCost：1/4、1/8、1/16 分辨率），
-  运行时经 `Engine::setBackdropBlurQuality` / `setBackdropBlurEnabled` 切换
+  backdrop RT 固定 ½ 分辨率、只作链的模糊源。运行时经 `Engine::setBackdropBlurQuality` / `setBackdropBlurEnabled` 切换
   （懒重建）；RT 链按窗口尺寸懒分配，释放经渲染命令流执行（fence 安全）。
 
 ---

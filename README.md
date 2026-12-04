@@ -50,8 +50,9 @@ architecture and design constraints.
 **Effects**
 
 - Frosted glass: shared Kawase backdrop-blur chain with 3-level radius
-  quantization, Standard/LowCost/Off quality tiers, and dirty-signature
-  caching that makes static backgrounds free
+  quantization, Standard/LowCost/Off quality tiers, and on-demand refresh —
+  the background is drawn straight to the screen every frame and the blur
+  chain reruns only for the regions under the glass whose content changed
 - Shadows (underlay channel), flowing light, bounce, gear-shift effects,
   parallax, global color modulation
 - CPU and GPU 2D particle systems
@@ -117,7 +118,7 @@ a walkthrough in `docs/samples/<Demo>.md` (index:
 | Demo | Focus | Key components |
 |---|---|---|
 | **AnimationEffectsDemo** | Animation toolkit: anchor scale, bounce, brake pedal, flowing light, frame animation | `MRAnchorPointScale` `MRBounce` `MRFlowingLight` `Tween` |
-| **BackblurDemo** | Kawase backdrop blur: segmented rendering, shared blur chain, tint fallback | `BackdropBlur` `BackdropBlurManager` |
+| **BackblurDemo** | Kawase backdrop blur: segmented rendering, shared blur chain, on-demand region refresh, tint fallback | `BackdropBlur` `BackdropBlurManager` |
 | **ControlsDemo** | Interactive controls: buttons, selection, menus, numeric input | `MRButton` `MRCheckBox` `MRRadioButton` `MRSpinBox` |
 | **DebugDemo** | Debug facilities: batch-statistics acceptance, on-demand rendering, F3 overlay, object snapshots | `BatchStatistics` `ObjectRegistry` |
 | **GLTFDemo** | GLTF/GLB 3D model loading and interaction | `MR3DSceneView` `Scene3DAsyncLoader` `OrbitController` |

@@ -66,7 +66,10 @@ public:
 
     uint64_t getBatchCompatibilityHash() const;
 
-    uint64_t getRevision() const;
+    /// 数据修订号：任一 setter 的内容"真变化"时递增（值相等时不动，与 Transform /
+    /// Material 的 setter 语义一致）。供渲染签名识别"顶点数不变但内容变了"的变化
+    ///（如图集逐帧换帧只改 UV）。
+    [[nodiscard]] uint64_t getRevision() const;
 
     void clear();
 

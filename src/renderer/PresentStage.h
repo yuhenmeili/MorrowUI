@@ -12,6 +12,7 @@
 
 #include "resource/OffscreenRenderTarget.h"
 #include "morrow/Material.h"
+#include "morrow/scene3d/FrameState.h"
 #include "GpuTypes.h"
 
 namespace morrow {
@@ -26,7 +27,7 @@ using PlatformWindowSharedPtr = std::shared_ptr<PlatformWindow>;
  *   主窗口的渲染管线），随后 presentAll 对每个窗口画一个全屏贴图 quad
  *   （等比缩放 + 黑边 letterbox，适配各屏分辨率差异），每屏仅 1 个 draw call。
  *
- * 复用 BackdropBlur 的裁剪空间 pass-quad 模式（buildPassQuad / renderComposite），
+ * 复用 BackdropBlur 的裁剪空间 pass-quad 模式（buildPassQuad），
  * 不经过 BatchManager，全部经 RENDERINGTHREAD（RenderDeviceProxy）下命令。
  */
 class PresentStage {
@@ -41,11 +42,13 @@ public:
     /// 内容分辨率（主窗口尺寸），beginContentPass 前设置；变化时自动重建 RT
     void setContentSize(int32_t width, int32_t height);
 
-    /// 绑定内容 RT：之后的 clear / 合批渲染全部进入 RT（MSAA 在 unbind 时自动 resolve）
-    void beginContentPass();
+    /// 绑定内容 RT：之后的 clear / 合批渲染全部进入 RT（MSAA 在 unbind 时自动 resolve）。
+    /// 同时把内容 RT 记为本帧的"屏幕目标"（frameState->screenRenderTarget），
+    /// 供背景模糊链跑完后回到这里。
+    void beginContentPass(FrameStateSharedPtr frameState);
 
-    /// 解绑内容 RT 并恢复 viewport
-    void endContentPass();
+    /// 解绑内容 RT 并恢复 viewport，复位屏幕目标
+    void endContentPass(FrameStateSharedPtr frameState);
 
     /// 对每个已初始化窗口：makeCurrent → 清屏（黑边）→ 贴图 quad → present
     void presentAll(const std::vector<PlatformWindowSharedPtr>& windows);

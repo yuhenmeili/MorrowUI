@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "morrow/ClipRect.h"
+#include "morrow/ResourceHandle.h"
 #include "Vector3.h"
 #include "Vector4.h"
 
@@ -54,8 +55,12 @@ struct FrameState {
     int32_t framebufferWidth = 0;
     int32_t framebufferHeight = 0;
     // 窗口清屏色镜像（beginRenderPass 写入）：backdrop RT 需用同一颜色清屏，
-    // 回屏合成后才能与无模糊路径的背景一致（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.1）。
+    // 模糊面片下的清屏区域才能与直绘背景一致。
     Vector4 clearColor;
+    // 当前"屏幕"渲染目标：0 = 默认帧缓冲；多屏镜像模式下为 PresentStage 的内容 RT
+    //（beginContentPass 写入、endContentPass 复位）。背景模糊链跑完后据此回到屏幕
+    // 目标——unbindRenderTarget 固定回 FBO 0，镜像模式下会画错目标。
+    HwRenderTarget screenRenderTarget{0};
 
     uint32_t drawCallCount = 0;
     uint32_t fps = 0;

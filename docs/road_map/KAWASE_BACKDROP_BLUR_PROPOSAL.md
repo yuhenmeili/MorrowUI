@@ -19,6 +19,9 @@
 >    回退分叉；S2 分级时再评估是否并入统一实例布局。
 > 2. tint 降级路径按 §5.7 语义实现为：组件复用属主 MeshFilter/Transform 走
 >    普通通道注册（Shadow 同款自然顺序），而非"共享 tint 材质合并 1 批"。
+>
+> **2026-12-04**：帧结构改为按需刷新（背景直绘、取消回屏合成、区域 RT），
+> 见 §5.1 修订与 [BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](./BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)。
 
 ---
 
@@ -201,6 +204,17 @@ RGBA 原样恢复，2026-10-14 修订，见下）
      与此处互不影响。链内部（downsample/kawase）仍输出 alpha=1——当前
      唯一消费者（模糊面片）只采样 RGB；将来若需"半透明内容的模糊"
      （面片透出底下的透明区），须先明确 premultiplied 约定再改。
+- **修订（2026-12-04，按需刷新 / 帧结构反转）**：见
+  [BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](./BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)。
+  上面的 3c"回屏合成"取消：边界以下内容每帧直绘默认帧缓冲，backdrop 段与链
+  只在判脏时跑，且只渲染各面片外扩余量后归并出的刷新区域；`RT_backdrop`
+  回到固定 ½ 分辨率、只作链的模糊源，`backdrop_composite.*` 删除。
+  2026-10-14 修订针对的两项回归由帧结构本身解决——背景不再经 RT 回屏，边界
+  以下内容始终全分辨率清晰；默认帧缓冲就是"无模糊路径"的输出，透明窗口的
+  alpha 无需恢复。模糊面片"不透明替换"语义不变。代价是判脏帧里刷新区域内的
+  背景画两遍（RT 内一遍、屏幕一遍）。
+  本节伪代码、§5.5、§6 S2 的缓存描述与 §7 的"回屏背景恢复拷贝"行均指旧帧
+  结构。
 - **模糊面片与属主的次序**：沿用 `Shadow` 组件的成熟模式——组件复用属主
   的 `MeshFilter` 与 `Transform`，仅材质不同；组件先于属主注册渲染项，同层
   内收集顺序即绘制顺序，模糊面片自然垫在面板内容之下（与
@@ -278,13 +292,18 @@ backdrop->setRoundingFollowOwner(true);                // 默认跟随属主圆�
 `areRenderItemListsEquivalent` 的比较深度；若不含位置，需叠加 Transform
 revision 聚合校验，S2 处理）。
 
+2026-12-04 起签名拆为结构 / 内容两路：纹理内容修订号只对落在玻璃影响区内的
+项计入，判脏时按区域刷新，面片移出已算区域则整屏刷新一次。见
+[BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](./BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)
+§3.2 ~ §3.4。
+
 ### 5.6 新增 shader 清单
 
 | 文件 | 用途 |
 |---|---|
 | `assets/shaders/backdrop_downsample.frag/.vert` | 4-tap box 降采样（复用全屏面片顶点） |
 | `assets/shaders/backdrop_kawase.frag/.vert` | Kawase pass（uniform：offset、texel） |
-| `assets/shaders/backdrop_composite.frag/.vert` | 回屏背景恢复拷贝 |
+| ~~`assets/shaders/backdrop_composite.frag/.vert`~~ | 回屏背景恢复拷贝——2026-12-04 起随回屏合成一并删除（§5.1 修订） |
 | `assets/shaders/backdrop.frag/.vert` | 模糊面片：采样层级纹理 + uvRect + 圆角 + tint |
 
 全部走 `EmbedShaders.cmake` 编译期内嵌，运行期无 IO。
@@ -406,8 +425,12 @@ iOS"降低透明度"——视觉层级与可读性保留，成本归零（无 RT
 | kawase L0（ping-pong） | 1/2 | ≈ 4.2MB |
 | downsample → L1 + kawase | 1/4 | ≈ 1.0MB |
 | downsample → L2 + kawase | 1/8 | ≈ 0.3MB |
-| 回屏背景恢复拷贝 | 1/2 → 全屏 | ≈ 10.4MB |
+| 回屏背景恢复拷贝（2026-12-04 起取消） | 1/2 → 全屏 | ≈ 10.4MB |
 | **链合计（不含 backdrop 绘制本身）** | | **≈ 20~24MB / 帧** |
+
+2026-12-04 起：回屏拷贝取消，且链只在判脏时跑、只跑刷新区域；按实际布局的
+新核算见 [BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](./BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)
+§3.8 / §4。
 
 按车载 SoC 共享带宽 10~25GB/s 估算，GPU 时间约 **1~2.5ms**，满足 < 3ms
 预算；backdrop 段用 1/2 分辨率渲染的质量损失被模糊本身掩盖（输出本来就是
@@ -451,4 +474,7 @@ iOS"降低透明度"——视觉层级与可读性保留，成本归零（无 RT
   SSBO 变体）与本方案的层级材质分批思路可互相借鉴；
 - `performance/SSBO_LAYOUT_AUTOMATION.md` 约束实例布局扩展的实施方式；
 - `OES_TEXTURE_FENCE_DESIGN.md` 的 fence 回收机制覆盖模糊链 RT 的生命周期
-  管理（异步销毁复用现有通道）。
+  管理（异步销毁复用现有通道）；
+- [BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](./BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)
+  在本方案的链与分段之上重排帧结构（按需刷新：背景直绘、取消回屏合成、
+  区域 RT），§5.1 的 2026-12-04 修订指向它。

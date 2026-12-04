@@ -18,6 +18,11 @@ struct EngineEvents {
     /// Fired after the render-request gate passes, before Tween/Widget update.
     Observable<> onFrameBegin;
 
+    /// Fired once the frame's render passes have committed and frameNumber has
+    /// advanced, before endFrame/present: the default framebuffer still holds
+    /// this frame (Engine::dumpFrameBuffer and similar readbacks belong here).
+    Observable<> onBeforePresent;
+
     /// Fired after endFrame/present and one-shot frame callbacks complete.
     Observable<> onFrameEnd;
 
