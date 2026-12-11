@@ -1,6 +1,6 @@
 # 字形图集分页与异步生成方案（Font Atlas Paging & Async Proposal）
 
-> **状态**：提案（未实施）
+> **状态**：已实施（2026-12-10，M1–M4 + 描边/柔化特效；实施记录与偏差见 §10）
 > **基线**：`dev` @ `c50abb4`（2026-12-08）；文中行号均以该提交为准
 > **日期**：2026-12-10
 > **承接**：
@@ -495,3 +495,44 @@ FontManager::dispatchPendingRequests();             // ← 新增：本帧积累
 | `FONT_PAGE_SIZE`（新增） | 1024 | 页边长；shader 不感知 |
 | `FONT_MAX_PAGES`（新增） | 8 | 与 shader 采样器个数一致，≤ `kMaxTextureUnits` |
 | `fontGlyphThreads`（新增） | 2 | `EngineOptions`；0 = 同步模式 |
+
+---
+
+## 附录 C：实施记录（2026-12-10）
+
+P1 四个里程碑 + 描边/柔化特效全部落地，提交序列（本地 dev 分支，未推送时以 `git log` 为准）：
+
+| 提交 | 内容 |
+|---|---|
+| `47a7cf8` | M1：单通道 R8 + 脏矩形子区域上传（绑定时惰性上传），删除整图路径 |
+| `00ad76f` | 本方案文档 |
+| `9863c60` | M2：固定 1024² 分页 + 跨页单 draw 绘制（顶点携带页号，多采样器） |
+| `f011238` | M3：字形工线程异步生成 + 帧首套用 / 帧末派发 + 关停接入（顺带删除死代码 TextTexture） |
+| `e664cf0` | M4：页回收（Label 引用计数 + 隔离）+ EDT 等价快路径 + FontStatistics |
+| `04eb627` | 描边/柔化特效（font shader 逐实例参数）+ TextDemo 特效展示 |
+
+**验证**：Windows/OpenGL（MinGW g++ 13.1，-O2）编译通过含公共面两道门禁；
+仓库内快路径与参照实现对 10,077 个字形（拉丁 + CJK + 符号全块步进采样）逐字节
+比对 0 差异；探针口径见附录 A。§6 验收计划中的目标板（QNX 真机）用例与
+Step 0 基线截图对比待执行。
+
+**与方案的偏差（经实现修正）**：
+
+1. **页回收选页**：按存活 Label 的页掩码引用计数（`MRLabel::createTextMesh`
+   登记 / 析构注销），并列取最早创建的页；方案 §4.8 的"记录最近引用帧号"
+   未采用——常显文字的 Mesh 建成后长期不重建，按帧号会把热页误判为冷页。
+2. **回收隔离**：零引用页立即复用；仍被引用的页隔离到下一帧帧首
+   （`OnFrameBegin` 清除），隔离帧内该页不可装箱——极端情况下（8 页全部被
+   存活 Label 引用且回收页之外无空间）单个字形延迟到下一帧，下次布局自愈。
+3. **代次拆分**：就绪代次（`GetGlyphReadyEpoch`，等待列表 Mesh 级重建）与
+   布局代次（`GetGlyphLayoutEpoch`，页回收整次重布局）分开，避免每批字形
+   就绪都触发全量重布局。
+4. **上传挂点**：落在 `FontPage::render()`（材质绑定前调用），帧循环只新增
+   帧首 `applyAsyncResults` / 帧末 `dispatchPendingRequests` 两个挂点，比
+   方案 §4.7 的草图少一个上传挂点。
+5. **`fontAtlasInitialSize` 保留字段、标记废弃**（公共 API 兼容）， plumbing
+   全部移除；`FontManager::setInitialAtlasSize` 删除。
+6. **同批落地 P2 项**：描边 / 柔化（`color1` + `stateAttr.y/z`）、
+   `font.frag` 缺省防护（sdfScale 为 0 的灰盒隐患）、死代码清理
+   （TextTexture / 桩接口 / `FontUtils.h` 失效引用）。屏幕空间 AA 带宽
+   （fwidth）与显式 highp 未做，留待上板评估。

@@ -424,24 +424,30 @@ Dirty 用于跳过不必要的布局、矩阵计算、几何更新和 GPU 数据
 `MRLineEdit`）+ `Engine::addFonts(FontInfo)`；字体加载与字形管理是引擎内部
 能力（FontManager 以 pimpl 隐藏实现），不进入公共 API。
 
-文本渲染基于运行时生成的 SDF 字形图集：
+文本渲染基于运行时生成的 SDF 字形图集（固定 1024² 分页，见
+docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md）：
 
 ```text
 addFonts 注册 ttf/otf
-    → stb_truetype 光栅化（参考字号 44px，每字形一次）
-    → 每字体一张 SDF 字形图集（BitmapEdt 距离变换，可选 stbtt_GetGlyphSDF）
-    → 脏区增量上传（FontTexture）
+    → stb_truetype 光栅化（参考字号 44px，每字形一次；工线程执行）
+    → 每字体一组 1024² R8 图集页（BitmapEdt 距离变换，可选 stbtt_GetGlyphSDF）
+    → 主线程只做度量与装箱；字形几何 / UV 请求时即确定（Pending → Ready）
+    → 页纹理被绑定时惰性子区域上传（每页每帧 ≤ 1 次，无新增零命令）
     → MRLabel 布局后按 FontSSBOLayout 逐字形实例提交
-      （font shader 及 shadow 变体）
+      （font shader 及 shadow 变体；顶点携带页号，跨页单 draw）
 ```
 
 约束与配套：
 
 - 目标字号在 shader 内按距离场缩放，任意字号不再重新光栅化；
-- 文本测量（宽高）由 FontManager 提供，与渲染同源，保证布局与绘制一致；
-- 图集扩容触发整图重建，`EngineOptions::fontAtlasInitialSize` 可预分配
-  （CJK 首屏文案多时建议 2048）避免首帧抖动；
-- `skipDefaultFont` / `asyncFontPreload` 控制默认字体（约 8.4MB）的启动成本。
+- 字形生成在工线程（`EngineOptions::fontGlyphThreads`，默认 2；0 = 同步
+  模式）；冷启动头几帧文字逐步补齐，可用 `FontManager::prewarmGlyphs`
+  预生成首屏文案；
+- 图集固定分页按需增页（不扩容、不重建已有字形）；8 页用满后按存活
+  Label 引用计数回收；`fontAtlasInitialSize` 已废弃不再生效；
+- `skipDefaultFont` / `asyncFontPreload` 控制默认字体（约 8.4MB）的启动成本；
+- 运行统计经 `Engine::getFontStatistics()` 只读暴露（请求/命中/就绪/失败、
+  页与回收、上传量），调试覆盖层（F3）同步显示。
 
 ### 6.6 动画与效果组件
 

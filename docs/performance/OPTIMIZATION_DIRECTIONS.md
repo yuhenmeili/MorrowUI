@@ -277,19 +277,17 @@ SceneNode3D 级局部 Dirty 更新。
 - 在编码端增加冗余状态过滤；
 - 根据目标设备调整 frame slot 数量和容量。
 
-### 18. 文本与字体 ⏸️
+### 18. 文本与字体 ✅（2026-12-10 更新）
 
-> 当前状态：非短期。现有文本 dirty 和连续合批满足当前目标，Atlas 分页等能力
-> 在多语言大字符集场景出现明确压力后推进。
+> 已按 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md 实施分页、异步生成、
+> 子区域上传与统计；文本布局结果缓存仍按需推进。
 
-已实现：~~未变化文本避免重新生成几何~~（MRLabel 双层脏标记 + Mesh revision 跳过链）、~~相同字体和 Atlas 的文本连续合批~~（BatchCompatibilityKey 包含 Shader + Texture 集合）。
+已实现：~~未变化文本避免重新生成几何~~（MRLabel 双层脏标记 + Mesh revision 跳过链）、~~相同字体和 Atlas 的文本连续合批~~（BatchCompatibilityKey 包含 Shader + Texture 集合）、~~字形 Atlas 分页和回收~~（固定 1024² R8 分页按需增页，8 页满后按存活 Label 引用计数回收；单字 R8 约 3.2KB 子区域上传）、~~降低多语言和动态字号导致的 Atlas 抖动~~（新页不改变已有字形 UV，零重建）、~~记录字形上传、Atlas 命中和文本重建统计~~（FontStatistics + Engine::getFontStatistics + 调试覆盖层；字形生成移至工线程）。
 
 尚未实现：
 
-- 字形 Atlas 分页和回收（当前单图集 + 扩容全量重建，O(已有字形数)）；
 - 文本布局结果缓存（跨实例复用）；
-- 降低多语言和动态字号导致的 Atlas 抖动（扩容丢弃旧纹理）；
-- 记录字形上传、Atlas 命中和文本重建统计。
+- 量产预烘焙 SDF atlas（T-2，动态文案之外的零生成路径）。
 
 ---
 

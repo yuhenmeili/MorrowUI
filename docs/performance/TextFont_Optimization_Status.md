@@ -1,5 +1,12 @@
 # 文本与字体优化现状分析
 
+> **⚠️ 2026-12-10 更新**：本文 §2.1 / §2.5 / §2.6 列出的三项缺口（Atlas 分页和回收、
+> Atlas 抖动、统计）已按 [FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md](../road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md)
+> 实施：固定 1024² R8 分页 + 页回收、字形生成移至工线程、R8 子区域上传、
+> FontStatistics 统计。文中"初始 512×512""各字号独立创建 DynamicFont 实例"
+> 等描述为 SDF 化之前的历史现状（现已统一为单一参考字号 44px + 分页图集），
+> 仅作历史记录保留；第 4 节建议已全部落地或按需推进。
+
 ## 1. 概述
 
 对照 `OPTIMIZATION_DIRECTIONS.md` 第 18 条「文本与字体」列出的 6 条优化方向，逐条检查当前实现状态，标注已完成项和未完成项，并给出下一步建议。
