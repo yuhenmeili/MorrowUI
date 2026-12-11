@@ -18,7 +18,8 @@ namespace morrow {
 bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
                       int cellW, int cellH, bool glyphSdf,
                       int spread, int onedge, float pixelDistScale,
-                      std::vector<unsigned char>& out) {
+                      std::vector<unsigned char>& out,
+                      FontUtils::EdtWorkspace* ws) {
     int width = 0;
     int height = 0;
     int xoff = 0;
@@ -53,8 +54,12 @@ bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
                     glyphCoverage.data() + static_cast<size_t>(row) * boxWidth, static_cast<size_t>(boxWidth));
     }
     // encodeGlyphSdf：自动选择等价快路径（MORROW_SDF_FAST=0 回退参照实现；
-    // MORROW_SDF_FAST_COMPARE=1 在线逐字节比对）
-    FontUtils::encodeGlyphSdf(coverage.data(), cellW, cellH, onedge, pixelDistScale, out);
+    // MORROW_SDF_FAST_COMPARE=1 在线逐字节比对）；ws 非空走调用方自持工作区
+    if (ws) {
+        FontUtils::encodeGlyphSdf(coverage.data(), cellW, cellH, onedge, pixelDistScale, out, *ws);
+    } else {
+        FontUtils::encodeGlyphSdf(coverage.data(), cellW, cellH, onedge, pixelDistScale, out);
+    }
     return true;
 }
 
@@ -118,9 +123,13 @@ void GlyphWorker::Shutdown() {
 }
 
 void GlyphWorker::WorkerLoop() {
-    // 每线程一份 stbtt_fontinfo 缓存（键 = 字体字节地址）；stb_truetype v1.26 的
-    // fontinfo 字段只在 InitFont 路径写入，分持属防御性做法，成本可忽略。
-    static thread_local std::unordered_map<const std::vector<unsigned char>*, stbtt_fontinfo> t_fonts;
+    // 每线程一份 stbtt_fontinfo 缓存（键 = 字体字节地址）与 EDT 暂存工作区。
+    // 必须是 WorkerLoop 的栈上对象而非 thread_local：MinGW GCC 13.1（posix
+    // 模型）在同线程多个带析构 thread_local 的退出析构上崩溃（堆损坏，
+    // 评估文档 4.1 R3）。栈对象随本函数返回即析构，早于 libstdc++ 的线程
+    // 退出 TLS 清理，完全不依赖工具链对 thread_local 析构的支持。
+    std::unordered_map<const std::vector<unsigned char>*, stbtt_fontinfo> fontCache;
+    FontUtils::EdtWorkspace workspace;
     for (;;) {
         Task task;
         std::function<void()> wake;
@@ -142,20 +151,20 @@ void GlyphWorker::WorkerLoop() {
         result.layoutEpoch = task.layoutEpoch;
         try {
             if (task.fontData && !task.fontData->empty()) {
-                auto it = t_fonts.find(task.fontData.get());
-                if (it == t_fonts.end()) {
+                auto it = fontCache.find(task.fontData.get());
+                if (it == fontCache.end()) {
                     stbtt_fontinfo info {};
                     if (!stbtt_InitFont(&info, task.fontData->data(), 0)) {
                         LOG_E("GlyphWorker: stbtt_InitFont failed for font {}", task.fontId);
                     } else {
-                        it = t_fonts.emplace(task.fontData.get(), info).first;
+                        it = fontCache.emplace(task.fontData.get(), info).first;
                     }
                 }
-                if (it != t_fonts.end()) {
+                if (it != fontCache.end()) {
                     const float scale = stbtt_ScaleForMappingEmToPixels(&it->second, DynamicFont::REFERENCE_FONT_SIZE);
                     if (GenerateGlyphSdf(&it->second, scale, task.glyphIndex, task.cellW, task.cellH, task.glyphSdf,
                                          DynamicFont::SDF_SPREAD, DynamicFont::SDF_ONEDGE, DynamicFont::SDF_PIXEL_DIST_SCALE,
-                                         result.bytes)) {
+                                         result.bytes, &workspace)) {
                         result.success = true;
                     }
                 }

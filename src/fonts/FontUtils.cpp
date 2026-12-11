@@ -340,11 +340,11 @@ void encodeSdfFromCoverageFast(const unsigned char* coverage, int width, int hei
     }
 }
 
-void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
-                    std::vector<unsigned char>& out) {
-    static thread_local EdtWorkspace t_ws;
+namespace {
+void encodeGlyphSdfImpl(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
+                        std::vector<unsigned char>& out, EdtWorkspace& ws) {
     if (!envDisabled()) {
-        encodeSdfFromCoverageFast(coverage, width, height, onedge, pixelDistScale, out, t_ws);
+        encodeSdfFromCoverageFast(coverage, width, height, onedge, pixelDistScale, out, ws);
         if (envCompare()) {
             // 在线回归：快路径与参照实现逐字节比对（两侧没有单测时的确定性校验）
             std::vector<unsigned char> reference;
@@ -363,6 +363,18 @@ void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int on
         return;
     }
     encodeSdfFromCoverage(coverage, width, height, onedge, pixelDistScale, out);
+}
+}  // namespace
+
+void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
+                    std::vector<unsigned char>& out) {
+    static thread_local EdtWorkspace t_ws;
+    encodeGlyphSdfImpl(coverage, width, height, onedge, pixelDistScale, out, t_ws);
+}
+
+void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
+                    std::vector<unsigned char>& out, EdtWorkspace& ws) {
+    encodeGlyphSdfImpl(coverage, width, height, onedge, pixelDistScale, out, ws);
 }
 
 uint64_t fastPathMismatchCount() {

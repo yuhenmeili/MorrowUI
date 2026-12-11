@@ -26,13 +26,18 @@ namespace morrow {
 
 class DynamicFont;
 
+namespace FontUtils { struct EdtWorkspace; }
+
 // 光栅化 + EDT：产出与图集单元对应的 SDF 字节（cellW*cellH）。
 // 纯 CPU、只读入参；工线程与 DynamicFont 同步模式共用。
 // glyphSdf=false 走 BitmapEdt（coverage + EDT），否则 stbtt_GetGlyphSDF。
+// ws 非空时 EDT 暂存走调用方自持的工作区（工线程栈上持有，见 4.1 R3）；
+// 为空时走 FontUtils 内部的 thread_local 暂存（仅主线程同步路径）。
 bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
                       int cellW, int cellH, bool glyphSdf,
                       int spread, int onedge, float pixelDistScale,
-                      std::vector<unsigned char>& out);
+                      std::vector<unsigned char>& out,
+                      FontUtils::EdtWorkspace* ws = nullptr);
 
 class GlyphWorker {
 public:

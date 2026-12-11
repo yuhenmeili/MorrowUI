@@ -52,6 +52,14 @@ void encodeSdfFromCoverageFast(const unsigned char* coverage, int width, int hei
 void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
                     std::vector<unsigned char>& out);
 
+// 调用方自持工作区的入口：行为与上面完全一致，只是暂存缓冲由调用方提供。
+// 供工线程在栈上持有 EdtWorkspace 使用——部分工具链（MinGW GCC 13.1 posix
+// 模型）在同线程多个带析构 thread_local 的退出析构上崩溃（评估文档 4.1 R3），
+// 工线程不得依赖 thread_local 析构；栈上对象随 WorkerLoop 返回即析构，
+// 早于线程退出路径。
+void encodeGlyphSdf(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale,
+                    std::vector<unsigned char>& out, EdtWorkspace& ws);
+
 // 在线比对发现的不一致字节数（仅在 MORROW_SDF_FAST_COMPARE=1 时累计）
 uint64_t fastPathMismatchCount();
 }  // namespace FontUtils
