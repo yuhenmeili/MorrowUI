@@ -72,9 +72,6 @@ Engine::Engine(const EngineOptions& options) {
     // 字体配置须在平台初始化（ensureRenderCapabilities → FontManager::initialize）前生效。
     auto& fontManager = *GlobalObject::getInstance().getFontManager();
     fontManager.setDefaultFontEnabled(!options.skipDefaultFont);
-    if (options.fontAtlasInitialSize > 0) {
-        fontManager.setInitialAtlasSize(options.fontAtlasInitialSize);
-    }
     if (!options.skipDefaultFont && options.asyncFontPreload) {
         // 默认字体读盘与下方 EGL 初始化/窗口创建并行。
         fontManager.preloadDefaultFontAsync();

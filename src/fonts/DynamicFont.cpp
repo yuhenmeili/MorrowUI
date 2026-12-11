@@ -10,10 +10,9 @@
 
 namespace morrow {
 DynamicFont::DynamicFont(int32_t initialAtlasSize) {
-    const int32_t atlasSize = initialAtlasSize > 0 ? initialAtlasSize : kDefaultAtlasSize;
-    m_atlasWidth = atlasSize;
-    m_atlasHeight = atlasSize;
-    CreateTextureAtlas(m_atlasWidth, m_atlasHeight);
+    // 图集改为固定分页后 initialAtlasSize 不再生效（页尺寸 = FONT_PAGE_SIZE）。
+    // 参数保留以兼容既有调用点；页在首个字形到来时才创建。
+    (void)initialAtlasSize;
 }
 
 DynamicFont::~DynamicFont() {
@@ -95,14 +94,6 @@ FontMetrics DynamicFont::GetMetrics(float fontSize) {
     metrics.lineGap *= scale;
     metrics.lineHeight *= scale;
     return metrics;
-}
-
-std::shared_ptr<FontTexture> DynamicFont::GetTextureAtlas() const {
-    return m_textureAtlas;
-}
-
-uint64_t DynamicFont::GetTextureAtlasVersion() const {
-    return m_textureAtlasVersion;
 }
 
 void DynamicFont::SetAntialiasingQuality(int32_t quality) {
@@ -205,76 +196,46 @@ bool DynamicFont::GenerateGlyphToAtlas(int32_t codepoint, GlyphCache& cache) {
     glyph.bearingY = static_cast<float>(sdfYoff);
     glyph.width = static_cast<float>(sdfWidth);
     glyph.height = static_cast<float>(sdfHeight);
-    // 检查纹理图集是否有足够空间
-    if (m_currentX + glyph.width + ATLAS_PADDING > m_atlasWidth) {
-        m_currentX = ATLAS_PADDING;
-        m_currentY += m_currentRowHeight + ATLAS_PADDING;
-        m_currentRowHeight = 0;
-    }
-
-    if (m_currentY + glyph.height + ATLAS_PADDING > m_atlasHeight) {
-        if (!ExpandTextureAtlas()) {
+    // 装箱：当前页放不下就新建页（分页，不再扩容重建）。新页不改变任何已有
+    // 字形的 UV / 单元位置，不触发任何 Mesh 重建；页在首个字形到来时才创建。
+    int32_t cellX = 0;
+    int32_t cellY = 0;
+    if (m_pages.empty() || !m_pages.back()->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+        if (!EnsureNewPage()) {
+            return false;
+        }
+        if (!m_pages.back()->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+            // TryPlace 已挡掉超过页尺寸的单元，此处防御
+            LOG_E("glyph {} cell {}x{} does not fit a {}px atlas page",
+                  codepoint, sdfWidth, sdfHeight, FONT_PAGE_SIZE);
             return false;
         }
     }
-    // 更新行高
-    m_currentRowHeight = std::max(m_currentRowHeight, static_cast<int32_t>(glyph.height));
-    // 写入图集镜像并扩大脏矩形；GPU 上传惰性发生在图集纹理被材质绑定时
-    //（FontTexture::render），写入路径不触发任何 GL 调用。
-    m_textureAtlas->WriteCell(m_currentX, m_currentY, sdfWidth, sdfHeight, bitmap.data());
-    // 设置纹理坐标 (归一化)
-    glyph.texCoordX = static_cast<float>(m_currentX) / m_atlasWidth;
-    glyph.texCoordY = static_cast<float>(m_currentY) / m_atlasHeight;
-    glyph.texCoordWidth = static_cast<float>(sdfWidth) / m_atlasWidth;
-    glyph.texCoordHeight = static_cast<float>(sdfHeight) / m_atlasHeight;
+    auto& page = m_pages.back();
+    // 写入页镜像并扩大脏矩形；GPU 上传惰性发生在页纹理被材质绑定时
+    //（FontPage::render），写入路径不触发任何 GL 调用。
+    page->WriteCell(cellX, cellY, sdfWidth, sdfHeight, bitmap.data());
+    // 设置纹理坐标 (归一化，分母恒为 FONT_PAGE_SIZE)
+    glyph.page = static_cast<int32_t>(m_pages.size()) - 1;
+    glyph.cellX = cellX;
+    glyph.cellY = cellY;
+    glyph.texCoordX = static_cast<float>(cellX) / FONT_PAGE_SIZE;
+    glyph.texCoordY = static_cast<float>(cellY) / FONT_PAGE_SIZE;
+    glyph.texCoordWidth = static_cast<float>(sdfWidth) / FONT_PAGE_SIZE;
+    glyph.texCoordHeight = static_cast<float>(sdfHeight) / FONT_PAGE_SIZE;
     glyph.generated = true;
     cache.glyphs[codepoint] = glyph;
-    // 更新当前位置
-    m_currentX += glyph.width + ATLAS_PADDING;
     return true;
 }
 
-bool DynamicFont::ExpandTextureAtlas() {
-    int32_t newWidth = m_atlasWidth * 2;
-    int32_t newHeight = m_atlasHeight * 2;
-    return CreateTextureAtlas(newWidth, newHeight);
-}
-
-bool DynamicFont::CreateTextureAtlas(int32_t width, int32_t height) {
-    // GPU 纹理与显存分配延迟到首个字形随材质绑定时发生（FontTexture::render），
-    // 避免启动期为空图集做 4MB/16MB 级上传。
-    auto newAtlas = std::make_shared<FontTexture>(width, height);
-
-    // 扩容会替换纹理对象，同时改变归一化 UV 的分母。
-    // 新图集不能直接复用旧字形的 generated/UV 状态，因此需要
-    // 在新图集中完整重建已有字形。
-    m_textureAtlas = newAtlas;
-    m_atlasWidth = width;
-    m_atlasHeight = height;
-    // 从这里开始使用方必须重新绑定纹理并重建 Mesh。
-    ++m_textureAtlasVersion;
-
-    m_currentX = ATLAS_PADDING;
-    m_currentY = ATLAS_PADDING;
-    m_currentRowHeight = 0;
-
-    // 图集扩容后重建全部字形（单一参考字号缓存）。
-    // 重建逐个写入新图集镜像并累积脏矩形，首次绑定时一次性上传。
-    std::vector<int32_t> cachedCodepoints;
-    cachedCodepoints.reserve(m_glyphCache.glyphs.size());
-    for (auto& pair : m_glyphCache.glyphs) {
-        cachedCodepoints.push_back(pair.first);
-        pair.second.generated = false;
+bool DynamicFont::EnsureNewPage() {
+    if (static_cast<int32_t>(m_pages.size()) >= FONT_MAX_PAGES) {
+        // 页回收（按存活 Label 引用计数选页）在后续阶段落地；在此之前超限即失败，
+        // 按不可见字形处理（8 页 ≈ 2400 个汉字，仪表类 UI 远达不到）。
+        LOG_E("font atlas pages exhausted ({} pages x {}px per font)", FONT_MAX_PAGES, FONT_PAGE_SIZE);
+        return false;
     }
-
-    for (const int32_t codepoint : cachedCodepoints) {
-        if (!GenerateGlyphToAtlas(codepoint, m_glyphCache)) {
-            LOG_E("failed to rebuild glyph {} after expanding font atlas to {}x{}",
-                  codepoint, width, height);
-            return false;
-        }
-    }
-
+    m_pages.push_back(std::make_shared<FontPage>(FONT_PAGE_SIZE));
     return true;
 }
 } // morrow

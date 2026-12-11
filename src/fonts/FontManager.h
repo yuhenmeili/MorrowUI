@@ -34,11 +34,6 @@ public:
     /// 跳过默认字体（约 8.4MB）的读盘与驻留。须在 initialize() 前调用。
     void setDefaultFontEnabled(bool enabled);
 
-    /// 后续创建字体的字形图集初始边长（像素）；<=0 保持引擎默认（1024）。
-    /// CJK 首屏文案多时建议 2048，避免首帧扩容触发全量字形重建。
-    /// 须在 initialize()/addFonts() 前调用。
-    void setInitialAtlasSize(int32_t size);
-
     /// 在工作线程预读默认字体文件字节，与 EGL 初始化等启动任务并行。
     /// initialize() 时汇合（通常已读完，无额外等待）。幂等；仅默认字体受益。
     void preloadDefaultFontAsync();

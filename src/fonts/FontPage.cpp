@@ -2,7 +2,7 @@
 // Created by 0060328 on 25-10-9.
 //
 
-#include "FontTexture.h"
+#include "FontPage.h"
 #include "GpuTypes.h"
 
 #include <algorithm>
@@ -11,11 +11,16 @@
 #include "GlobalObject.h"
 
 namespace morrow {
-FontTexture::FontTexture(int32_t width, int32_t height): Texture(ImageType::TEXT) {
+namespace {
+// 与原 DynamicFont::ATLAS_PADDING 一致：字符间填充像素
+constexpr int32_t kAtlasPadding = 1;
+} // namespace
+
+FontPage::FontPage(int32_t size): Texture(ImageType::TEXT) {
     // 图集存 SDF（有向距离场），重建依赖双线性插值，必须使用 LINEAR 过滤。
     // 单通道 R8：两个字体 shader 只取 .r，设备层 PixelDataFormat::R 已支持。
-    m_textureInfo->imageWidth = width;
-    m_textureInfo->imageHeight = height;
+    m_textureInfo->imageWidth = size;
+    m_textureInfo->imageHeight = size;
     m_textureInfo->format = PixelDataFormat::R;
     m_textureInfo->minFilterType = SamplerMinFilter::LINEAR;
     m_textureInfo->magFilterType = SamplerMagFilter::LINEAR;
@@ -24,17 +29,43 @@ FontTexture::FontTexture(int32_t width, int32_t height): Texture(ImageType::TEXT
     // updateSubTexture2D 读取 imageType（TEXT → 解包对齐 1）与 format（GL_RED）。
     auto& data = *m_textureData;
     data.imageType = ImageType::TEXT;
-    data.width = width;
-    data.height = height;
+    data.width = size;
+    data.height = size;
     data.format = PixelDataFormat::R;
     data.minFilterType = SamplerMinFilter::LINEAR;
     data.magFilterType = SamplerMagFilter::LINEAR;
     // 镜像清零：背景纹素 = 距离 -8px（全外），与单元边缘取值连续，
     // 双线性采样不会串到相邻字形。
-    m_mirror.assign(static_cast<size_t>(width) * height, 0);
+    m_mirror.assign(static_cast<size_t>(size) * size, 0);
 }
 
-void FontTexture::WriteCell(int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* sourceData) {
+bool FontPage::TryPlace(int32_t width, int32_t height, int32_t& outX, int32_t& outY) {
+    const int32_t size = m_textureInfo->imageWidth;
+    if (width + kAtlasPadding > size || height + kAtlasPadding > size) {
+        return false; // 单元本身超过页尺寸
+    }
+    if (m_cursorX + width + kAtlasPadding > size) {
+        m_cursorX = kAtlasPadding;
+        m_cursorY += m_rowHeight + kAtlasPadding;
+        m_rowHeight = 0;
+    }
+    if (m_cursorY + height + kAtlasPadding > size) {
+        return false; // 页放不下：调用方新建下一页
+    }
+    m_rowHeight = std::max(m_rowHeight, height);
+    outX = m_cursorX;
+    outY = m_cursorY;
+    m_cursorX += width + kAtlasPadding;
+    return true;
+}
+
+void FontPage::ResetPacking() {
+    m_cursorX = kAtlasPadding;
+    m_cursorY = kAtlasPadding;
+    m_rowHeight = 0;
+}
+
+void FontPage::WriteCell(int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* sourceData) {
     const int32_t imageWidth = m_textureInfo->imageWidth;
     for (int32_t row = 0; row < height; ++row) {
         std::memcpy(m_mirror.data() + static_cast<size_t>(y + row) * imageWidth + x,
@@ -54,7 +85,7 @@ void FontTexture::WriteCell(int32_t x, int32_t y, int32_t width, int32_t height,
     }
 }
 
-void FontTexture::render(FrameStateSharedPtr /*frameState*/) {
+void FontPage::render(FrameStateSharedPtr /*frameState*/) {
     if (!m_textureHandle.isValid()) {
         // 惰性初始化：首个字形写入镜像后才创建 GPU 纹理，且只分配显存
         //（空数据 glTexImage2D，bytes = 0 时代理侧不拷贝像素）。
@@ -73,7 +104,7 @@ void FontTexture::render(FrameStateSharedPtr /*frameState*/) {
     }
 }
 
-void FontTexture::UploadDirtyRegion() {
+void FontPage::UploadDirtyRegion() {
     const int32_t x = m_dirtyX0;
     const int32_t y = m_dirtyY0;
     const int32_t width = m_dirtyX1 - m_dirtyX0;

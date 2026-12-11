@@ -17,6 +17,11 @@ struct FontGlyph {
     float bearingY; // 垂直偏移
     float width, height; // 字形尺寸
 
+    // 图集页与页内单元左上角（像素）；texCoord* 为按页尺寸归一化的 UV
+    int32_t page = 0;
+    int32_t cellX = 0;
+    int32_t cellY = 0;
+
     // 纹理坐标
     float texCoordX, texCoordY; // 左下角
     float texCoordWidth, texCoordHeight; // 宽高

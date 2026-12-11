@@ -17,7 +17,7 @@
 #include "stb_truetype.h"
 
 #include "FontGlyph.h"
-#include "FontTexture.h"
+#include "FontPage.h"
 
 namespace morrow {
 
@@ -27,8 +27,14 @@ public:
     // （d/AA 带宽在 shader 内乘 fontSize / REFERENCE_FONT_SIZE）。
     static constexpr float REFERENCE_FONT_SIZE = 44.0f;
 
-    /// initialAtlasSize：字形图集初始边长（像素）；<=0 使用引擎默认 1024。
-    /// CJK 首屏文案多时建议直接 2048，避免首帧扩容触发全量字形重建。
+    // ── 图集分页（FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md §4.2/§4.5）──
+    // 页尺寸：1024² 单通道 R8（1 MiB/页）。shader 只吃归一化 UV，不感知页尺寸；
+    // 常驻字形数长期超过约 2000 时把 FONT_PAGE_SIZE 改为 2048（仅此一处常量）。
+    static constexpr int32_t FONT_PAGE_SIZE = 1024;
+    // 页上限：与 font.frag / font_shadow.frag 的采样器个数严格一致，
+    // 且 ≤ GLStateCache::kMaxTextureUnits。超限的字形在页回收落地前直接失败。
+    static constexpr int32_t FONT_MAX_PAGES = 8;
+
     explicit DynamicFont(int32_t initialAtlasSize = 0);
 
     ~DynamicFont();
@@ -53,11 +59,11 @@ public:
     // 获取字体度量（已按目标字号缩放）
     FontMetrics GetMetrics(float fontSize);
 
-    // 获取字体纹理图集
-    std::shared_ptr<FontTexture> GetTextureAtlas() const;
+    // 图集页访问：页按需创建（首个字形到来才建页，仅分配 1 MiB 显存），
+    // 页数只增不减；MRLabel 依此绑定多采样器并在页数变化时重绑。
+    int32_t GetPageCount() const { return static_cast<int32_t>(m_pages.size()); }
 
-    // 获取当前字体图集版本。图集扩容/重建后版本会递增。
-    uint64_t GetTextureAtlasVersion() const;
+    const std::shared_ptr<FontPage>& GetPage(int32_t index) const { return m_pages[static_cast<size_t>(index)]; }
 
     // 设置抗锯齿质量 (0-3)。SDF 光栅化下不再参与渲染，仅为兼容保留。
     void SetAntialiasingQuality(int32_t quality);
@@ -85,27 +91,18 @@ private:
     // 初始化参考字号的字体度量
     void InitializeMetrics(GlyphCache& cache);
 
-    // 生成字符到纹理图集
+    // 生成字符到图集页（装箱 + 写入页镜像）
     bool GenerateGlyphToAtlas(int32_t codepoint, GlyphCache& cache);
 
-    // 扩展纹理图集
-    bool ExpandTextureAtlas();
-
-    // 创建新的纹理图集
-    bool CreateTextureAtlas(int32_t width, int32_t height);
+    // 新建一页（超过 FONT_MAX_PAGES 时失败；页回收落地前无淘汰）
+    bool EnsureNewPage();
 
 private:
     stbtt_fontinfo m_fontInfo;
     std::vector<unsigned char> m_fontData;
-    // 纹理图集管理
-    std::shared_ptr<FontTexture> m_textureAtlas;
-    uint64_t m_textureAtlasVersion = 0;
-    int32_t m_atlasWidth = 1024;
-    int32_t m_atlasHeight = 1024;
-    static constexpr int32_t kDefaultAtlasSize = 1024;
-    int32_t m_currentX = 1; // 留出1像素边界
-    int32_t m_currentY = 1;
-    int32_t m_currentRowHeight = 0;
+    // ── 图集分页 ──
+    // 页按需追加；新页不改变任何已有字形的 UV / 单元位置，不重建任何 Mesh。
+    std::vector<std::shared_ptr<FontPage>> m_pages;
 
     // 字符缓存（单一参考字号）
     GlyphCache m_glyphCache;
@@ -125,8 +122,6 @@ private:
     static constexpr float SDF_PIXEL_DIST_SCALE = 16.0f;
     static constexpr float SDF_EDGE_NORM = 128.0f / 255.0f;
     static constexpr float SDF_PX_PER_UNIT = 255.0f / 16.0f;
-
-    static const int32_t ATLAS_PADDING = 1; // 字符间填充
 };
 
 using DynamicFontSharedPtr = std::shared_ptr<DynamicFont>;

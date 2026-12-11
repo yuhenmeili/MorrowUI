@@ -18,7 +18,8 @@
 namespace morrow {
 namespace {
 // 生成单个字符的字形四边形顶点/UV/索引（贴到调用方已收集的网格数组尾部）。
-void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY,
+// a_position.z 携带字形所在图集页号（font.vert 消费，变换前置 0）。
+void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY, int32_t page,
                      std::vector<Vector3>& vertices,
                      std::vector<Vector2>& uvs,
                      std::vector<int16_t>& indices) {
@@ -36,12 +37,13 @@ void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY,
 
     // 获取当前顶点索引
     auto currentIndex = static_cast<int16_t>(vertices.size());
+    const float pageZ = static_cast<float>(page);
 
     // 添加四个顶点（逆时针顺序）
-    vertices.emplace_back(x0, y0, 0.0f); // 左上
-    vertices.emplace_back(x1, y0, 0.0f); // 右上
-    vertices.emplace_back(x1, y1, 0.0f); // 右下
-    vertices.emplace_back(x0, y1, 0.0f); // 左下
+    vertices.emplace_back(x0, y0, pageZ); // 左上
+    vertices.emplace_back(x1, y0, pageZ); // 右上
+    vertices.emplace_back(x1, y1, pageZ); // 右下
+    vertices.emplace_back(x0, y1, pageZ); // 左下
 
     // 添加纹理坐标
     uvs.emplace_back(u0, v0); // 左上
@@ -167,11 +169,10 @@ const std::wstring& MRLabel::getText() const {
 }
 
 void MRLabel::update(FrameStateSharedPtr frameState) {
-    // 其他 MRLabel 可能在本帧扩容并替换了共享 DynamicFont 的图集。
-    // 当前 Mesh 的 UV 和材质纹理都可能对应旧图集，因此需要重建。
-    if (m_font && m_font->GetTextureAtlasVersion() != m_fontAtlasVersion) {
-        m_isTextLayoutDirty = true;
-        m_isAlignDirty = true;
+    // 其他 MRLabel 可能在本帧为共享字体新建了图集页；页数变化只需重绑纹理
+    //（Mesh 的 UV / 页号不变，不需要重新布局或重建 Mesh）。
+    if (m_font && m_boundPageCount != static_cast<uint32_t>(m_font->GetPageCount())) {
+        BindPageTextures();
     }
 
     if (m_isTextLayoutDirty || m_isAlignDirty) {
@@ -182,27 +183,38 @@ void MRLabel::update(FrameStateSharedPtr frameState) {
 
         processTextLayout();
 
-        // processTextLayout() 中的 GetGlyph 可能触发图集扩容，
-        // 因此只在布局完成后绑定一次，确保使用的是最新图集。
+        // processTextLayout() 中的 GetGlyph 可能触发新建图集页，
+        // 因此只在布局完成后绑定一次，确保使用的是最新页集合。
         if (m_font) {
-            m_material->setTexture("texture", m_font->GetTextureAtlas());
-            m_shadowMaterial->setTexture("texture", m_font->GetTextureAtlas());
+            BindPageTextures();
         }
 
         applyAlignment();
         createTextMesh();
         m_isTextLayoutDirty = false;
         m_isAlignDirty = false;
-        if (m_font) {
-            // 在布局完成后读取版本，覆盖本次布局中可能触发的扩容。
-            m_fontAtlasVersion = m_font->GetTextureAtlasVersion();
-        }
     }
 
     // 先阴影后文字：自然收集顺序满足层序（阴影画在先绘制内容之上、自己文字之下）
     submitTextShadow(frameState);
 
     UIWidget::update(frameState);
+}
+
+void MRLabel::BindPageTextures() {
+    if (!m_font) {
+        return;
+    }
+    const int32_t pageCount = m_font->GetPageCount();
+    for (int32_t i = 0; i < pageCount; ++i) {
+        // 页 0 的槽位名是 texture，与既有 shader / 材质键保持一致
+        const std::string name = i == 0 ? std::string("texture") : "texturePage" + std::to_string(i);
+        const auto& page = m_font->GetPage(i);
+        m_material->setTexture(name, page);
+        m_shadowMaterial->setTexture(name, page);
+    }
+    // 页数只增不减（新建页 / 回收复用均不改页数），无需清理多余槽位
+    m_boundPageCount = static_cast<uint32_t>(pageCount);
 }
 
 void MRLabel::submitTextShadow(FrameStateSharedPtr frameState) {
@@ -395,8 +407,8 @@ void MRLabel::createTextMesh() {
             const FontGlyph glyph = m_font->GetGlyph(c, m_fontSize);
             if (!glyph.generated) continue;
 
-            // 渲染字符四边形
-            renderGlyphQuad(&glyph, currentX, baselineY, vertices, uvs, indices);
+            // 渲染字符四边形（a_position.z 携带页号）
+            renderGlyphQuad(&glyph, currentX, baselineY, glyph.page, vertices, uvs, indices);
             currentX += glyph.advance + m_characterSpacing;
         }
     }

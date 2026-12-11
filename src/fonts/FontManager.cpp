@@ -39,18 +39,18 @@ std::shared_ptr<std::vector<unsigned char>> readFontFileBytes(const std::string&
 } // namespace
 
 struct FontManager::Impl {
-    // 字体集：每个 DynamicFont 对应一个字体文件并共享一张多字号字形图集。
+    // 字体集：每个 DynamicFont 对应一个字体文件并共享一组分页字形图集。
     std::unordered_map<std::string, DynamicFontSharedPtr> m_fontFamilies;
     // 按文件路径去重：同一路径（即使别名不同）复用同一份字体数据与图集。
     std::unordered_map<std::string, DynamicFontSharedPtr> m_fontsByPath;
 
-    int32_t m_initialAtlasSize = 0;
     bool m_defaultFontEnabled = true;
     bool m_preloadStarted = false;
     std::future<std::shared_ptr<std::vector<unsigned char>>> m_preloadFuture;
 
     DynamicFontSharedPtr createFont(const FontInfo& info) {
-        auto font = std::make_shared<DynamicFont>(m_initialAtlasSize);
+        // 图集为固定 1024² 分页（按需增页），不再接受初始尺寸配置
+        auto font = std::make_shared<DynamicFont>();
         bool loaded = false;
 
         // 预读字节就绪时直接接管（零拷贝），避免二次读盘。
@@ -120,10 +120,6 @@ FontManager::~FontManager() = default;
 
 void FontManager::setDefaultFontEnabled(bool enabled) {
     m_impl->m_defaultFontEnabled = enabled;
-}
-
-void FontManager::setInitialAtlasSize(int32_t size) {
-    m_impl->m_initialAtlasSize = size;
 }
 
 void FontManager::preloadDefaultFontAsync() {

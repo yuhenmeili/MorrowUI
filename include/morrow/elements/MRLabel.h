@@ -93,9 +93,13 @@ private:
     /// 在文字渲染项之前提交阴影渲染项（先阴影后文字，自然收集顺序）
     void submitTextShadow(FrameStateSharedPtr frameState);
 
+    /// 把字体的全部图集页绑到文字与阴影材质（texture / texturePage1…）。
+    /// 页数变化时在 update 里重绑；同字体 Label 的纹理表恒相同，合批不受分页影响。
+    void BindPageTextures();
+
     std::shared_ptr<DynamicFont> m_font;
-    // DynamicFont 扩容后会替换 FontTexture 并重新计算字形 UV。
-    uint64_t m_fontAtlasVersion = 0;
+    // 已绑定的图集页数；与字体的 GetPageCount() 不一致时下一帧重绑
+    uint32_t m_boundPageCount = 0;
     std::wstring m_text;
     std::string m_fontName;
     float m_fontSize = 32.0f;

@@ -70,8 +70,9 @@ struct EngineOptions {
     bool skipDefaultFont = false;
     /// 默认字体异步预读（与 EGL 初始化并行），关闭则回退同步读盘。
     bool asyncFontPreload = true;
-    /// 字形图集初始边长（像素）。0 = 引擎默认 1024；CJK 首屏文案多时
-    /// 建议 2048，避免首帧图集扩容触发全量字形重建。
+    /// 已废弃：字形图集改为固定 1024² 分页（按需增页，不扩容不重建，
+    /// 见 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md），该字段不再生效。
+    /// 保留字段以兼容既有配置代码，未来版本移除。
     int32_t fontAtlasInitialSize = 0;
 
     // ── 背景模糊（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.7）──
