@@ -76,6 +76,7 @@ enum CommandType {
     Cmd_UpdateSSBO,
     Cmd_DeleteSSBO,
     Cmd_CheckSSBOSupport,
+    Cmd_QueryTextureFormatSupport,
     Cmd_SyncRenderThread,
     Cmd_ReflectSSBOBlock,
     Cmd_DebugDriver,
@@ -218,6 +219,13 @@ struct CreateSSBOPayload {
 
 struct CheckSSBOSupportPayload {
     std::promise<bool> result;
+};
+
+/// 多线程下纹理格式支持查询（4.4-3）：主线程无上下文，经命令到渲染线程
+/// 查询一次并缓存
+struct QueryTextureFormatSupportPayload {
+    std::promise<bool> result;
+    int32_t format = 0;
 };
 
 /// 主线程要求渲染线程执行到此为止：promise 兑现即说明此前提交的命令全部执行完
@@ -490,7 +498,27 @@ void RenderDeviceProxy::useTexture2D(HwTexture2D texture, uint32_t index) {
 bool RenderDeviceProxy::isTextureFormatSupported(PixelDataFormat textureFormat) {
     if (!m_threaded)
         return m_realDevice->isTextureFormatSupported(textureFormat);
-    return true;
+    // 多线程下主线程无上下文、不能直接 glGetIntegerv：经命令流到渲染线程
+    // 查询一次并缓存（4.4-3）。此前恒返回 true，与单线程的真实查询结果
+    // 可能不同（Basis/KTX2 据此选择压缩格式，与不变量 14 相悖）。
+    // 缓存仅在主线程读写（loader 解码在主线程），与命令编码线程一致
+    const auto key = static_cast<int32_t>(textureFormat);
+    if (const auto it = m_formatSupportCache.find(key); it != m_formatSupportCache.end()) {
+        return it->second;
+    }
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
+    auto* pl = CMD_BUF.pushNT<QueryTextureFormatSupportPayload>(Cmd_QueryTextureFormatSupport);
+    pl->format = key;
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::isTextureFormatSupported dropped: command buffer overflow");
+        return false;
+    }
+    auto result = pl->result.get_future();
+    submitCurrentBufferAndAdvance();
+    const bool supported = result.get();
+    m_formatSupportCache.emplace(key, supported);
+    LOG_I("texture format {} supported={} (queried on render thread)", key, supported ? 1 : 0);
+    return supported;
 }
 
 void RenderDeviceProxy::updateTexture2D(HwTexture2D texture, const TextureData& data) {
@@ -1378,6 +1406,11 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
             case Cmd_CheckSSBOSupport: {
                 auto* pl = static_cast<CheckSSBOSupportPayload*>(p);
                 pl->result.set_value(m_realDevice->checkSSBOSupport());
+                break;
+            }
+            case Cmd_QueryTextureFormatSupport: {
+                auto* pl = static_cast<QueryTextureFormatSupportPayload*>(p);
+                pl->result.set_value(m_realDevice->isTextureFormatSupported(static_cast<PixelDataFormat>(pl->format)));
                 break;
             }
             case Cmd_SyncRenderThread: {

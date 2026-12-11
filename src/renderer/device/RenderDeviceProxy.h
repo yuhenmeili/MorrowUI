@@ -8,6 +8,7 @@
 #include <memory>
 #include <queue>
 #include <functional>
+#include <unordered_map>
 #include <vector>
 
 #include "CommandBuffer.h"
@@ -221,6 +222,10 @@ private:
     std::vector<std::shared_ptr<UBOData>> m_currentFrameUBORecyclables;
     std::vector<std::shared_ptr<SSBOData>> m_currentFrameSSBORecyclables;
     PendingFrame::OESFrameRecycle m_currentFrameOESRecycle;
+
+    // 纹理格式支持缓存（仅主线程）：多线程模式下首查经命令到渲染线程真实
+    // 查询，之后命中缓存（4.4-3；单线程直查不经过它）
+    std::unordered_map<int32_t, bool> m_formatSupportCache;
 
     // Ring buffer slots – one CommandBuffer per slot (pre-allocated, fixed size)
     CommandBuffer m_commandBuffers[kRingSize];
