@@ -178,6 +178,11 @@ private:
         static constexpr uint32_t kMaxTextureUnits = 8;
         HwTexture2D currentTextures[kMaxTextureUnits] = {};
 
+        // 当前激活纹理单元编号（glActiveTexture 的最后一次调用）：直绑路径
+        //（上传/子区域更新/RT 创建）之外唯一作用在"当前激活单元"上的 GL 调用
+        // 是 createRenderTargetRender 末尾的解绑，需要据此同步对应缓存项。
+        uint32_t activeTextureUnit = 0;
+
         bool blendEnabled = false;
         bool blendStateValid = false;
         BlendFactor srcRgbBlendFactor = BlendFactor::ONE;

@@ -344,6 +344,7 @@ void GLRenderDevice::useTexture2D(HwTexture2D texture, uint32_t index) {
         return;
     m_stateCache.currentTextures[index] = texture;
     glActiveTexture(GL_TEXTURE0 + index);
+    m_stateCache.activeTextureUnit = index;
     glBindTexture(textureImp->textureTarget, textureImp->textureID);
 }
 
@@ -377,6 +378,10 @@ void GLRenderDevice::updateSubTexture2D(HwTexture2D texture, const TextureData& 
     GLenum textureTarget = textureImp->textureTarget;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(textureTarget, textureImp->textureID);
+    // 直绑绕过了 useTexture2D：同步缓存（单元 0 的真实绑定已变成上传目标），
+    // 否则下一次 useTexture2D 命中旧缓存项会跳过绑定、采到错误纹理（评估文档第 7 节）
+    m_stateCache.currentTextures[0] = HwTexture2D{0};
+    m_stateCache.activeTextureUnit = 0;
 
     int32_t unpackAlignment = data.imageType == ImageType::TEXT ? 1 : PixelFormat::alignmentInBytes(data.format, PixelDataType::UBYTE, data.width);
     glPixelStorei(GL_UNPACK_ALIGNMENT, unpackAlignment);
@@ -395,6 +400,9 @@ bool GLRenderDevice::upLoadTexture(GlTexture2D* textureImp, const TextureData& d
     GLenum textureTarget = textureImp->textureTarget;
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(textureTarget, textureImp->textureID);
+    // 直绑绕过了 useTexture2D：同步缓存（同 updateSubTexture2D 注释）
+    m_stateCache.currentTextures[0] = HwTexture2D{0};
+    m_stateCache.activeTextureUnit = 0;
 
     GLint minFilterType = OpenglUtils::getMinFilterType(data.minFilterType);
     GLint magFilterType = OpenglUtils::getMagFilterType(data.magFilterType);
@@ -506,6 +514,9 @@ bool GLRenderDevice::upLoadOESTexture(GlTexture2D* textureImp, const TextureData
     if (textureImp->m_pixel != nullptr) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(textureTarget, textureImp->textureID);
+        // 直绑绕过了 useTexture2D：同步缓存（同 updateSubTexture2D 注释）
+        m_stateCache.currentTextures[0] = HwTexture2D{0};
+        m_stateCache.activeTextureUnit = 0;
 
         GLint minFilterType = OpenglUtils::getMinFilterType(data.minFilterType);
         GLint magFilterType = OpenglUtils::getMagFilterType(data.magFilterType);
@@ -1127,6 +1138,10 @@ void GLRenderDevice::createRenderTargetRender(HwRenderTarget rtHandle, int32_t w
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
+    // 这对绑定/解绑作用在"当前激活单元"上（未调 glActiveTexture）：真实绑定
+    // 最终为默认纹理 0，对应缓存项必须置空，否则同单元下一次 useTexture2D
+    // 命中旧缓存项会跳过绑定、采到错误纹理（评估文档第 7 节）
+    m_stateCache.currentTextures[m_stateCache.activeTextureUnit] = HwTexture2D{0};
 
     if (rt->samples > 1) {
         glGenRenderbuffers(1, &rt->colorRBOID);
