@@ -22,12 +22,6 @@ namespace FontUtils {
 
 constexpr int kEdtInf = 0x100000;
 
-// Felzenszwalb-Huttenlocher 一维平方距离变换（lower envelope）
-void edt1d(const std::vector<int>& f, int n, std::vector<int>& d);
-
-// grid: 每格为"到目标集合的平方距离"；目标集合的格初值为 0，其余求精确 EDT。
-void edt2d(std::vector<int>& grid, int width, int height);
-
 // coverage 位图 → SDF 字节图（0..255，onedge 值编码 0 距离）
 void encodeSdfFromCoverage(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale, std::vector<unsigned char>& out);
 

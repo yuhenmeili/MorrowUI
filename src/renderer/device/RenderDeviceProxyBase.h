@@ -9,7 +9,6 @@
 #include "RenderDevice.h"
 #include <atomic>
 #include <thread>
-#include "PlatformSemaphore.h"
 #include "Platform.h"
 #include "morrow/RenderDeviceOptions.h"
 
@@ -36,27 +35,17 @@ class GLRenderDevice;
 
 class RenderDeviceProxyBase : public RenderDevice {
 public:
-    enum WaitType {
-        WaitType_Common,
-        WaitType_OnwerShip,
-        WaitType_Present,
-        WaitType_Max
-    };
-
 protected:
-    bool m_returnResImmediately;
     bool m_threaded;
-    bool m_isInPresenting;
     std::shared_ptr<GLRenderDevice> m_realDevice;
 
 private:
     std::shared_ptr<std::thread> m_thread;
     // 渲染线程只读、主线程写：必须为原子量，普通 bool 的跨线程读写是数据竞争（UB）
     std::atomic<bool> m_quit;
-    Semaphore m_waitSem[WaitType_Max];
 
 public:
-    RenderDeviceProxyBase(PlatformSharedPtr platform, bool returnResImmediately, const RenderDeviceOptions& options = {});
+    RenderDeviceProxyBase(PlatformSharedPtr platform, const RenderDeviceOptions& options = {});
 
     ~RenderDeviceProxyBase() override;
 
@@ -64,19 +53,9 @@ public:
     virtual void signalThreadToExit() {
     }
 
-    bool isCreateResInBlockMode() const;
-
     /// 多线程命令流模式开关（run 时确定）：关停路径据此选择解绑责任方
     /// ——多线程由渲染线程退出前执行（排空后解绑），单线程由主线程直调
     bool isThreaded() const { return m_threaded; }
-
-    void waitForSignal(WaitType waitType = WaitType_Common);
-
-    void signal(WaitType waitType = WaitType_Common);
-
-    void waitForPresent();
-
-    void signalPresent();
 
     void run(bool multithread);
 

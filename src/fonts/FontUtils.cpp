@@ -108,29 +108,6 @@ int boundaryTexel(int source, int target, int width, const std::vector<int>& dis
 
 }  // namespace
 
-void edt1d(const std::vector<int>& f, int n, std::vector<int>& d) {
-    edt1dImpl(f, n, d, nullptr);
-}
-
-void edt2d(std::vector<int>& grid, int width, int height) {
-    std::vector<int> f(std::max(width, height));
-    std::vector<int> d(std::max(width, height));
-    for (int x = 0; x < width; ++x) {
-        for (int y = 0; y < height; ++y)
-            f[y] = grid[y * width + x];
-        edt1d(f, height, d);
-        for (int y = 0; y < height; ++y)
-            grid[y * width + x] = d[y];
-    }
-    for (int y = 0; y < height; ++y) {
-        int* row = grid.data() + y * width;
-        for (int x = 0; x < width; ++x)
-            f[x] = row[x];
-        edt1d(f, width, d);
-        for (int x = 0; x < width; ++x)
-            row[x] = d[x];
-    }
-}
 void encodeSdfFromCoverage(const unsigned char* coverage, int width, int height, int onedge, float pixelDistScale, std::vector<unsigned char>& out) {
     const size_t count = static_cast<size_t>(width) * height;
     // 距离场语义 = 到"源集合"（初始化为 0 的像素）的最近距离：

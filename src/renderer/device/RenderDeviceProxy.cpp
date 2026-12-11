@@ -31,7 +31,6 @@
 #include "PixelFormat.h"
 #include "RenderDevice.h"
 #include "RenderDeviceProxyBase.h"
-#include "ShaderReflection.h"
 #include "ThreadName.h"
 
 namespace morrow {
@@ -78,7 +77,6 @@ enum CommandType {
     Cmd_CheckSSBOSupport,
     Cmd_QueryTextureFormatSupport,
     Cmd_SyncRenderThread,
-    Cmd_ReflectSSBOBlock,
     Cmd_DebugDriver,
     Cmd_UpdateSubTexture2D,
     Cmd_EndFrame,
@@ -233,12 +231,6 @@ struct SyncRenderThreadPayload {
     std::promise<void> result;
 };
 
-struct ReflectSSBOBlockPayload {
-    HwGPUProgram program{0};
-    std::string blockName;
-    std::promise<SSBOReflectedLayout> result;
-};
-
 // --- Non-trivial (have std::string / std::vector / std::shared_ptr members) ---
 struct CreateGPUProgramPayload {
     HwGPUProgram program{0};
@@ -333,8 +325,8 @@ size_t resolveCommandBufferCapacity(const RenderDeviceOptions& options) {
 }
 } // namespace
 
-RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, bool returnResImmediately, const RenderDeviceOptions& options)
-    : RenderDeviceProxyBase(std::move(platform), returnResImmediately, options),
+RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, const RenderDeviceOptions& options)
+    : RenderDeviceProxyBase(std::move(platform), options),
       m_commandBuffers{CommandBuffer(resolveCommandBufferCapacity(options)),
                        CommandBuffer(resolveCommandBufferCapacity(options)),
                        CommandBuffer(resolveCommandBufferCapacity(options))} {
@@ -650,25 +642,6 @@ uint32_t RenderDeviceProxy::auditLiveGpuResources(const char* context) const {
     // 单线程：设备即本线程对象；多线程：调用方保证已 syncRenderThread()、
     // 渲染线程空闲（关停协议阶段 4 的前置条件），直读注册表安全。
     return m_realDevice->auditLiveGpuResources(context);
-}
-
-SSBOReflectedLayout RenderDeviceProxy::reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) {
-    if (!m_threaded)
-        return m_realDevice->reflectSSBOBlock(program, blockName);
-
-    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），返回空布局
-    //（调用方按无反射数据处理，回退逐字段绑定路径）
-    const size_t droppedBefore = CMD_BUF.droppedCommands();
-    auto* pl = CMD_BUF.pushNT<ReflectSSBOBlockPayload>(Cmd_ReflectSSBOBlock);
-    pl->program = program;
-    pl->blockName = blockName;
-    if (CMD_BUF.droppedCommands() != droppedBefore) {
-        LOG_E("RenderDeviceProxy::reflectSSBOBlock dropped: command buffer overflow");
-        return {};
-    }
-    auto result = pl->result.get_future();
-    submitCurrentBufferAndAdvance();
-    return result.get();
 }
 
 // ---------------------------------------------------------------------------
@@ -1422,11 +1395,6 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                 auto* pl = static_cast<SetScissorRectPayload*>(p);
                 m_realDevice->setScissorRect(
                     pl->enabled != 0, pl->x, pl->y, pl->width, pl->height);
-                break;
-            }
-            case Cmd_ReflectSSBOBlock: {
-                auto* pl = static_cast<ReflectSSBOBlockPayload*>(p);
-                pl->result.set_value(m_realDevice->reflectSSBOBlock(pl->program, pl->blockName));
                 break;
             }
             case Cmd_DebugDriver:

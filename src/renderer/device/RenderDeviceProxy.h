@@ -28,7 +28,7 @@ using PixelDataRecyclePool = RecyclePool<std::vector<uint8_t>>;
 
 class RenderDeviceProxy : public RenderDeviceProxyBase {
 public:
-    RenderDeviceProxy(PlatformSharedPtr platform, bool returnResImmediately, const RenderDeviceOptions& options = {});
+    RenderDeviceProxy(PlatformSharedPtr platform, const RenderDeviceOptions& options = {});
 
     ~RenderDeviceProxy() override;
 
@@ -87,7 +87,6 @@ public:
 
     void deletGPUProgram(HwGPUProgram program) override;
 
-    SSBOReflectedLayout reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) override;
 
     void setGPUProgramParamAsInt(HwGPUProgram program, const std::string& uniformName, int32_t value) override;
 

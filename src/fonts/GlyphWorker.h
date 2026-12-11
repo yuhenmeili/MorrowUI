@@ -87,8 +87,6 @@ public:
 private:
     void WorkerLoop(int index);
 
-    static Result ExecuteTask(const Task& task);
-
     std::vector<std::thread> m_threads;
     std::mutex m_mutex;
     std::condition_variable m_cv;

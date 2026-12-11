@@ -92,7 +92,6 @@ public:
 
     void deletGPUProgram(HwGPUProgram program);
 
-    SSBOReflectedLayout reflectSSBOBlock(HwGPUProgram program, const std::string& blockName);
 
     // All uniform setting via name (GPUProgramParam removed)
     void setGPUProgramParamAsInt(HwGPUProgram program, const std::string& uniformName, int32_t value);
