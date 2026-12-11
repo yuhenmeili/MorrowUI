@@ -6,6 +6,7 @@
 
 #include "ui/effects/BackdropBlurManager.h"
 #include "morrow/BatchStatistics.h"
+#include "MaterialInternal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -709,7 +710,7 @@ void BackdropBlurManager::drawChainPass(const FrameStateSharedPtr& frameState, O
         m_passQuadVBO = RENDERINGTHREAD->createVBO();
     }
     if (!m_passQuadUploaded) {
-        RENDERINGTHREAD->updateVBO(material.getShader(), m_passQuadVBO, m_passQuadData);
+        RENDERINGTHREAD->updateVBO(MaterialInternal::shader(material), m_passQuadVBO, m_passQuadData);
         m_passQuadUploaded = true;
     }
 
@@ -793,7 +794,7 @@ void BackdropBlurManager::renderBlurQuads(const FrameStateSharedPtr& frameState)
                                                            1.0f / static_cast<float>(m_levels[group.nextLevel].blurredRT->getHeight())));
         m_blurQuadMaterial->setMatrix4("projectionView", frameState->camera->getProjectionView());
         m_blurQuadMaterial->apply();
-        RENDERINGTHREAD->updateVBO(m_blurQuadMaterial->getShader(), m_blurQuadVBOs[group.baseLevel], vboData);
+        RENDERINGTHREAD->updateVBO(MaterialInternal::shader(*m_blurQuadMaterial), m_blurQuadVBOs[group.baseLevel], vboData);
         RENDERINGTHREAD->drawVBO(m_blurQuadVBOs[group.baseLevel], 1);
         frameState->drawCallCount++;
         statistics.backdropDrawCallCount++;

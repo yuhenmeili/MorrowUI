@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "BatchDataDefine.h"
+#include "MaterialInternal.h"
 #include "GlobalObject.h"
 #include "morrow/Material.h"
 #include "morrow/OrthographicCamera.h"
@@ -268,9 +269,9 @@ void BatchManager::renderSSBOBatch(std::shared_ptr<FrameState> frameState, Rende
 
     auto material = batch.materials[0];
     material->applyBatch();
-    batch.vertexArray->updateFromMeshes(frameState, material->getBatchShader(), batch.meshFilters);
+    batch.vertexArray->updateFromMeshes(frameState, MaterialInternal::batchShader(*material), batch.meshFilters);
 
-    m_ubo->bind(material->getBatchShader());
+    m_ubo->bind(MaterialInternal::batchShader(*material));
     batch.vertexArray->draw(frameState);
 }
 
@@ -296,9 +297,9 @@ void BatchManager::renderStandardBatch(std::shared_ptr<FrameState> frameState, R
         if (!meshRenderer) {
             continue;
         }
-        meshRenderer->getVertexArray()->updateFromMeshes(frameState, material->getShader(), {batch.meshFilters[index]});
+        meshRenderer->getVertexArray()->updateFromMeshes(frameState, MaterialInternal::shader(*material), {batch.meshFilters[index]});
         if (batch.isSSBOShader) {
-            m_ubo->bind(material->getShader());
+            m_ubo->bind(MaterialInternal::shader(*material));
         }
         meshRenderer->getVertexArray()->draw(frameState);
     }

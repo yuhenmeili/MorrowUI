@@ -13,16 +13,18 @@
 #include "GlobalObject.h"
 #include "GPUResourceDomain.h"
 #include "GpuTypes.h"
+#include "MaterialInternal.h"
 #include "morrow/utils/Log.h"
-#include "Scene3DUBO.h"
 #include "Scene3DUBO.h"
 #include "MaterialUtil.h"
 #include "ssbo/SSBOLayoutComponent.h"
 
 namespace morrow {
 
-// 内部 GPU 状态（公共头不可见）：管线状态 + Scene3D 材质 UBO。
+// 内部 GPU 状态（公共头不可见）：program 句柄 + 管线状态 + Scene3D 材质 UBO。
 struct Material::GpuState {
+    HwGPUProgram shader{0};
+    HwGPUProgram batchShader{0};
     GraphicsPipelineState pipelineState;
     HwUBO scene3DMaterialUbo{0};
     Scene3DMaterialUBO scene3DMaterialData{};
@@ -32,8 +34,8 @@ struct Material::GpuState {
 Material::~Material() {
     // 补齐删除出口：program 与 Scene3D 材质 UBO 均归本材质实例独占（句柄无
     // 共享），删除统一经资源域出口（方案 A）。
-    GPUResourceDomain::current().deleteGPUProgram(m_shader);
-    GPUResourceDomain::current().deleteGPUProgram(m_batchShader);
+    GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
+    GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
     GPUResourceDomain::current().deleteUBO(m_gpuState->scene3DMaterialUbo);
 }
 
@@ -266,12 +268,12 @@ std::string Material::getShaderName() const {
     return m_shaderName;
 }
 
-HwGPUProgram Material::getShader() const {
-    return m_shader;
+HwGPUProgram MaterialInternal::shader(const Material& material) {
+    return material.m_gpuState->shader;
 }
 
-HwGPUProgram Material::getBatchShader() const {
-    return m_batchShader;
+HwGPUProgram MaterialInternal::batchShader(const Material& material) {
+    return material.m_gpuState->batchShader;
 }
 
 void Material::setBlendEnabled(bool enabled) {
@@ -339,8 +341,8 @@ const Scene3DMaterialUBO& Material::getScene3DMaterialUBO() const {
     return m_gpuState->scene3DMaterialData;
 }
 
-void Material::bindScene3DMaterialUBO(HwGPUProgram shader) {
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_shader;
+void Material::bindScene3DMaterialUBO() {
+    const HwGPUProgram targetShader = m_gpuState->shader;
     if (!targetShader.isValid()) {
         return;
     }
@@ -358,11 +360,11 @@ void Material::bindScene3DMaterialUBO(HwGPUProgram shader) {
     RENDERINGTHREAD->bindUBO(targetShader, m_gpuState->scene3DMaterialUbo, "Scene3DMaterial", kScene3DMaterialBindingPoint);
 }
 
-void Material::apply(HwGPUProgram shader) {
-    if (!shader.isValid() && (!m_shader.isValid())) {
-        m_shader = buildShader();
+void Material::apply() {
+    if (!m_gpuState->shader.isValid()) {
+        m_gpuState->shader = MaterialInternal::buildShader(*this);
     }
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_shader;
+    const HwGPUProgram targetShader = m_gpuState->shader;
     if (!targetShader.isValid()) {
         LOG_E("shader is missing");
         return;
@@ -420,11 +422,11 @@ void Material::apply(HwGPUProgram shader) {
     }
 }
 
-void Material::applyBatch(HwGPUProgram shader) {
-    if (!shader.isValid() && (!m_batchShader.isValid())) {
-        m_batchShader = buildShader(true);
+void Material::applyBatch() {
+    if (!m_gpuState->batchShader.isValid()) {
+        m_gpuState->batchShader = MaterialInternal::buildShader(*this, true);
     }
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_batchShader;
+    const HwGPUProgram targetShader = m_gpuState->batchShader;
     if (!targetShader.isValid()) {
         LOG_E("shader is missing");
         return;
@@ -675,9 +677,9 @@ void Material::loadShader() {
     }
 }
 
-HwGPUProgram Material::buildShader(bool enableSSBO) {
-    const std::string vertexSource = MaterialUtil::normalizeShaderVersion(m_vertexShaderResource);
-    const std::string fragmentSource = MaterialUtil::normalizeShaderVersion(m_fragmentShaderResource);
+HwGPUProgram MaterialInternal::buildShader(Material& material, bool enableSSBO) {
+    const std::string vertexSource = MaterialUtil::normalizeShaderVersion(material.m_vertexShaderResource);
+    const std::string fragmentSource = MaterialUtil::normalizeShaderVersion(material.m_fragmentShaderResource);
     std::string vertexHead;
     std::string fragmentHead;
     MaterialUtil::appendDefaultPrecisionIfNeeded(vertexSource, vertexHead);
@@ -687,10 +689,10 @@ HwGPUProgram Material::buildShader(bool enableSSBO) {
         fragmentHead += "#define ENABLE_SSBO\n";
     }
     // 业务宏对两个变体一致注入，避免 SSBO/非 SSBO 路径行为分叉
-    for (const auto& define : m_defines) {
+    for (const auto& define : material.m_defines) {
         vertexHead += "#define " + define + "\n";
         fragmentHead += "#define " + define + "\n";
     }
-    return RENDERINGTHREAD->createGPUProgram(m_shaderName, MaterialUtil::buildShaderSource(vertexSource, vertexHead), MaterialUtil::buildShaderSource(fragmentSource, fragmentHead));
+    return RENDERINGTHREAD->createGPUProgram(material.m_shaderName, MaterialUtil::buildShaderSource(vertexSource, vertexHead), MaterialUtil::buildShaderSource(fragmentSource, fragmentHead));
 }
 }  // namespace morrow

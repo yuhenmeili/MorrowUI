@@ -5,6 +5,7 @@
 #include "SceneDisplayQuad.h"
 
 #include <algorithm>
+#include "MaterialInternal.h"
 #include <utility>
 
 #include "GlobalObject.h"
@@ -82,7 +83,7 @@ bool SceneDisplayQuad::draw(HwTexture2D colorTexture, const Camera* camera, Tran
     m_material->setInt("texture", 0);
     m_material->apply();
 
-    auto shader = m_material->getShader();
+    const HwGPUProgram shader = MaterialInternal::shader(*m_material);
     if (!shader) {
         return false;
     }

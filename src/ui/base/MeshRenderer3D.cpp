@@ -4,6 +4,7 @@
 
 #include "morrow/base/MeshRenderer3D.h"
 #include "GpuTypes.h"
+#include "MaterialInternal.h"
 #include "scene3d/FrameStateLegacy.h"
 
 #include <algorithm>
@@ -154,13 +155,13 @@ void MeshRenderer3D::update(FrameStateSharedPtr frameState) {
         // and sets all stored uniforms (including the matrices above).
         pd.material->apply();
 
-        auto shader = pd.material->getShader();
+        const HwGPUProgram shader = MaterialInternal::shader(*pd.material);
         if (!shader.isValid())
             continue;
 
         RENDERINGTHREAD->bindUBO(shader, scene3DFrameUbo, "Scene3DFrame", kScene3DFrameBindingPoint);
         RENDERINGTHREAD->bindUBO(shader, m_impl->drawUbo, "Scene3DDraw", kScene3DDrawBindingPoint);
-        pd.material->bindScene3DMaterialUBO(shader);
+        pd.material->bindScene3DMaterialUBO();
 
         // Create VBO lazily (first update)
         if (!pd.vbo.isValid()) {

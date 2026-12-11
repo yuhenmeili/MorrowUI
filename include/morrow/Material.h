@@ -11,7 +11,6 @@
 #include <variant>
 #include <vector>
 
-#include "morrow/ResourceHandle.h"
 #include "morrow/Texture.h"
 #include "Vector2.h"
 #include "Vector3.h"
@@ -22,6 +21,10 @@ class SSBOLayoutComponent;
 using SSBOLayoutComponentSharedPtr = std::shared_ptr<const SSBOLayoutComponent>;
 
 struct Scene3DMaterialUBO;
+
+// 引擎内部入口（实现头 MaterialInternal.h 定义）：program 句柄的转交点，
+// 句柄值不进公共 API。见 ARCHITECTURE.md §8.1 与 INTEGRATION.md §3。
+struct MaterialInternal;
 
 struct IntArrayData {
     std::string name;
@@ -96,10 +99,6 @@ public:
 
     std::string getShaderName() const;
 
-    HwGPUProgram getShader() const;
-
-    HwGPUProgram getBatchShader() const;
-
     void setBlendEnabled(bool enabled);
 
     void setBlendFunc(BlendFactor srcRgbFactor, BlendFactor dstRgbFactor, BlendFactor srcAlphaFactor, BlendFactor dstAlphaFactor);
@@ -120,12 +119,12 @@ public:
 
     const Scene3DMaterialUBO& getScene3DMaterialUBO() const;
 
-    void bindScene3DMaterialUBO(HwGPUProgram shader = HwGPUProgram{0});
+    void bindScene3DMaterialUBO();
 
     // 应用材质参数到Shader
-    void apply(HwGPUProgram shader = HwGPUProgram{0});
+    void apply();
 
-    void applyBatch(HwGPUProgram shader = HwGPUProgram{0});
+    void applyBatch();
 
     bool isEqual(std::shared_ptr<Material> other);
 
@@ -167,7 +166,9 @@ public:
     SSBOLayoutComponentSharedPtr getSSBOLayout() const;
 
 private:
-    /// 内部 GPU 状态（管线状态 + Scene3D 材质 UBO），对公共头不可见。
+    friend struct MaterialInternal;
+
+    /// 内部 GPU 状态（program 句柄 + 管线状态 + Scene3D 材质 UBO），对公共头不可见。
     struct GpuState;
     std::unique_ptr<GpuState> m_gpuState;
 
@@ -177,10 +178,6 @@ private:
 
     void loadShader();
 
-    HwGPUProgram buildShader(bool enableSSBO = false);
-
-    HwGPUProgram m_shader{0};
-    HwGPUProgram m_batchShader{0};
     std::unordered_map<std::string, TextureSharedPtr> m_textureMap;
     std::unordered_map<std::string, VectorVariant> m_vectorMap;
     std::unordered_map<std::string, float> m_floatMap;

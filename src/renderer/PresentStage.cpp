@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "GlobalObject.h"
+#include "MaterialInternal.h"
 #include "GPUResourceDomain.h"
 #include "PlatformWindow.h"
 #include "morrow/utils/Log.h"
@@ -177,7 +178,7 @@ void PresentStage::ensureQuadUploaded() {
         m_quadVBO = RENDERINGTHREAD->createVBO();
     }
     if (!m_quadUploaded) {
-        RENDERINGTHREAD->updateVBO(m_presentMaterial->getShader(), m_quadVBO, m_quadData);
+        RENDERINGTHREAD->updateVBO(MaterialInternal::shader(*m_presentMaterial), m_quadVBO, m_quadData);
         m_quadUploaded = true;
     }
 }
