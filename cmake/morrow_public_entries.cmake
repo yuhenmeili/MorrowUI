@@ -5,6 +5,7 @@ set(MORROW_PUBLIC_ENTRIES
     "StaticAtlasManager.h"
     "BatchStatistics.h"
     "Engine.h"
+    "FontStatistics.h"
     "Texture.h"
     "atlas/TextureAtlas.h"
     "base/BaseButton.h"

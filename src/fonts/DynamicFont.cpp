@@ -7,6 +7,7 @@
 
 #include "FontUtils.h"
 #include "GlyphWorker.h"
+#include "morrow/FontStatistics.h"
 #include "morrow/utils/Log.h"
 
 namespace morrow {
@@ -78,8 +79,11 @@ DynamicFont::GlyphCache& DynamicFont::GetGlyphCache() {
 FontGlyph DynamicFont::GetGlyph(int32_t codepoint, float fontSize) {
     auto& cache = GetGlyphCache();
     auto it = cache.glyphs.find(codepoint);
-    if (it == cache.glyphs.end()) {
+    if (it != cache.glyphs.end()) {
+        ++m_glyphCacheHits;
+    } else {
         // 请求新的字形：度量 + 装箱在主线程完成，光栅化交给工线程（或同步内联）
+        ++m_glyphRequests;
         RequestGlyph(codepoint, cache);
         it = cache.glyphs.find(codepoint);
         if (it != cache.glyphs.end() && it->second.state == GlyphState::Pending && !m_asyncGeneration) {
@@ -166,23 +170,52 @@ bool DynamicFont::RequestGlyph(int32_t codepoint, GlyphCache& cache) {
     glyph.bearingY = static_cast<float>(sdfYoff);
     glyph.width = static_cast<float>(sdfWidth);
     glyph.height = static_cast<float>(sdfHeight);
-    // 装箱：当前页放不下就新建页（分页，不再扩容重建）。新页不改变任何已有
-    // 字形的 UV / 单元位置，不触发任何 Mesh 重建；页在首个字形到来时才创建。
+    // 装箱：从最新页往回扫描（回收刚发生时旧页可能仍有零散空间；TryPlace
+    // 失败不污染游标，扫描无副作用），放不下就新建页，页满则回收引用最少的页。
+    // 装箱只决定几何——新页 / 回收都不改变任何已有字形的 UV / 单元位置，
+    // 不触发任何 Mesh 重建；页在首个字形到来时才创建。
     int32_t cellX = 0;
     int32_t cellY = 0;
-    if (m_pages.empty() || !m_pages.back()->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
-        if (!EnsureNewPage()) {
-            return false; // 不落记录：下帧 GetGlyph 重试（页回收落地前无淘汰）
+    int32_t targetIndex = -1;
+    for (int32_t i = static_cast<int32_t>(m_pages.size()) - 1; i >= 0; --i) {
+        if (i == m_quarantinedPage) {
+            continue; // 本帧隔离：不可装箱
         }
-        if (!m_pages.back()->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
-            // TryPlace 已挡掉超过页尺寸的单元，此处防御
-            LOG_E("glyph {} cell {}x{} does not fit a {}px atlas page",
-                  codepoint, sdfWidth, sdfHeight, FONT_PAGE_SIZE);
-            return false;
+        if (m_pages[i]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+            targetIndex = i;
+            break;
+        }
+    }
+    if (targetIndex < 0) {
+        if (EnsureNewPage()) {
+            targetIndex = static_cast<int32_t>(m_pages.size()) - 1;
+            if (!m_pages[targetIndex]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+                // TryPlace 已挡掉超过页尺寸的单元，此处防御
+                LOG_E("glyph {} cell {}x{} does not fit a {}px atlas page",
+                      codepoint, sdfWidth, sdfHeight, FONT_PAGE_SIZE);
+                return false;
+            }
+        } else if (!RecyclePage()) {
+            return false; // 页满且无可回收页
+        } else {
+            // 回收后重扫：回收页可能处于隔离（仍被引用），其余页可能仍有空间
+            for (int32_t i = static_cast<int32_t>(m_pages.size()) - 1; i >= 0; --i) {
+                if (i == m_quarantinedPage) {
+                    continue;
+                }
+                if (m_pages[i]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+                    targetIndex = i;
+                    break;
+                }
+            }
+            if (targetIndex < 0) {
+                // 隔离解除（下一帧帧首）后由下次布局重试；不落记录
+                return false;
+            }
         }
     }
     // 几何与 UV 此刻就已确定，后续不会再变；纹素内容待工线程产出
-    glyph.page = static_cast<int32_t>(m_pages.size()) - 1;
+    glyph.page = targetIndex;
     glyph.cellX = cellX;
     glyph.cellY = cellY;
     glyph.texCoordX = static_cast<float>(cellX) / FONT_PAGE_SIZE;
@@ -193,6 +226,7 @@ bool DynamicFont::RequestGlyph(int32_t codepoint, GlyphCache& cache) {
     glyph.state = GlyphState::Pending;
     cache.glyphs[codepoint] = glyph;
     m_pendingRequests.push_back({codepoint, glyphIndex, sdfWidth, sdfHeight, m_layoutEpoch});
+    m_pendingRequestPeak = std::max(m_pendingRequestPeak, static_cast<uint64_t>(m_pendingRequests.size()));
     return true;
 }
 
@@ -204,6 +238,7 @@ void DynamicFont::GeneratePendingInline() {
     }
     bool any = false;
     for (const auto& request : m_pendingRequests) {
+        ++m_mainThreadGenerateCalls;
         std::vector<unsigned char> bytes;
         if (GenerateGlyphSdf(&m_fontInfo, m_glyphCache.scale, request.glyphIndex, request.cellW, request.cellH,
                              m_sdfMethod == SdfMethod::GlyphSdf, SDF_SPREAD, SDF_ONEDGE, SDF_PIXEL_DIST_SCALE, bytes) &&
@@ -248,6 +283,7 @@ bool DynamicFont::ApplyGlyphResult(int32_t codepoint, const unsigned char* bytes
     //（FontPage::render），此处不触发任何 GL 调用。
     m_pages[static_cast<size_t>(glyph.page)]->WriteCell(glyph.cellX, glyph.cellY, cellW, cellH, bytes);
     glyph.state = GlyphState::Ready;
+    ++m_glyphReadyTotal;
     return true;
 }
 
@@ -257,18 +293,76 @@ void DynamicFont::MarkGlyphFailed(int32_t codepoint) {
         return;
     }
     it->second.state = GlyphState::Failed;
+    ++m_glyphFailedTotal;
     // 只报一次错：state 已非 Pending，重复结果不再进入本分支
     LOG_E("glyph generation failed for codepoint {} (treated as invisible)", codepoint);
 }
 
 bool DynamicFont::EnsureNewPage() {
     if (static_cast<int32_t>(m_pages.size()) >= FONT_MAX_PAGES) {
-        // 页回收（按存活 Label 引用计数选页）在后续阶段落地；在此之前超限即失败，
-        // 按不可见字形处理（8 页 ≈ 2400 个汉字，仪表类 UI 远达不到）。
-        LOG_E("font atlas pages exhausted ({} pages x {}px per font)", FONT_MAX_PAGES, FONT_PAGE_SIZE);
-        return false;
+        return false; // 页满：调用方走 RecyclePage
     }
     m_pages.push_back(std::make_shared<FontPage>(FONT_PAGE_SIZE));
+    ++m_pagesCreated;
     return true;
+}
+
+bool DynamicFont::RecyclePage() {
+    // 选页：存活 Label 引用数最小的页（并列取最早创建）；跳过仍隔离的页。
+    // 常显文字的 Mesh 建成后长期不重建，按"最近使用帧号"会把热页误判为冷页，
+    // 引用计数没有这个问题——没有存活 Label 引用的页优先回收，对画面无感。
+    int32_t victim = -1;
+    uint32_t victimRefs = 0;
+    for (int32_t i = 0; i < static_cast<int32_t>(m_pages.size()); ++i) {
+        if (i == m_quarantinedPage) {
+            continue;
+        }
+        const uint32_t mask = 1u << i;
+        uint32_t refs = 0;
+        for (const auto& entry : m_pageUsage) {
+            if (entry.second & mask) {
+                ++refs;
+            }
+        }
+        if (victim < 0 || refs < victimRefs) {
+            victim = i;
+            victimRefs = refs;
+        }
+    }
+    if (victim < 0) {
+        LOG_E("font atlas pages exhausted ({} pages x {}px per font, all quarantined)", FONT_MAX_PAGES, FONT_PAGE_SIZE);
+        return false;
+    }
+    // 失效该页全部字形记录；Label 经布局代次感知并重新布局 / 重新请求这些字
+    for (auto it = m_glyphCache.glyphs.begin(); it != m_glyphCache.glyphs.end();) {
+        if (it->second.page == victim) {
+            it = m_glyphCache.glyphs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    m_pages[victim]->ResetPacking();
+    // 零引用页立即复用；仍被引用的页隔离到下一帧帧首（Mesh 还引用旧单元，
+    // 立即复用会显示一帧错误内容）
+    m_quarantinedPage = victimRefs > 0 ? victim : -1;
+    ++m_layoutEpoch;
+    ++m_pagesRecycled;
+    return true;
+}
+
+void DynamicFont::AccumulateStatistics(FontStatistics& out) const {
+    out.glyphRequests += m_glyphRequests;
+    out.glyphCacheHits += m_glyphCacheHits;
+    out.glyphReadyTotal += m_glyphReadyTotal;
+    out.glyphFailedTotal += m_glyphFailedTotal;
+    out.mainThreadGenerateCalls += m_mainThreadGenerateCalls;
+    out.pageCount += static_cast<uint32_t>(m_pages.size());
+    out.pagesCreated += m_pagesCreated;
+    out.pagesRecycled += m_pagesRecycled;
+    out.pendingRequestPeak = std::max(out.pendingRequestPeak, m_pendingRequestPeak);
+    for (const auto& page : m_pages) {
+        out.uploadCount += page->GetUploadCount();
+        out.uploadBytes += page->GetUploadBytes();
+    }
 }
 } // morrow

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "morrow/FontInfo.h"
+#include "morrow/FontStatistics.h"
 
 namespace morrow
 {
@@ -60,6 +61,9 @@ public:
     /// 预生成首屏文案的字形（渲染循环开始前调用，消除"文字逐步补齐"）；
     /// 异步模式下立即派发。自动化截图 / 断言也可直接用同步模式。
     void prewarmGlyphs(const std::string& fontName, const std::wstring& text, float fontSize = 32.0f);
+
+    /// 累计统计（汇总全部字体；调用时重算缓存并返回只读视图）。
+    const FontStatistics& GetStatistics();
 
     /// 在工作线程预读默认字体文件字节，与 EGL 初始化等启动任务并行。
     /// initialize() 时汇合（通常已读完，无额外等待）。幂等；仅默认字体受益。

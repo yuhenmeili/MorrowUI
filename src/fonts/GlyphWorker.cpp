@@ -52,7 +52,9 @@ bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
         std::memcpy(coverage.data() + (static_cast<size_t>(row + spread) * cellW + spread),
                     glyphCoverage.data() + static_cast<size_t>(row) * boxWidth, static_cast<size_t>(boxWidth));
     }
-    FontUtils::encodeSdfFromCoverage(coverage.data(), cellW, cellH, onedge, pixelDistScale, out);
+    // encodeGlyphSdf：自动选择等价快路径（MORROW_SDF_FAST=0 回退参照实现；
+    // MORROW_SDF_FAST_COMPARE=1 在线逐字节比对）
+    FontUtils::encodeGlyphSdf(coverage.data(), cellW, cellH, onedge, pixelDistScale, out);
     return true;
 }
 

@@ -8,6 +8,8 @@
 #include "morrow/BatchStatistics.h"
 #include "morrow/base/Transform.h"
 #include "morrow/elements/MRLabel.h"
+#include "FontManager.h"
+#include "GlobalObject.h"
 
 namespace morrow {
 void DebugPlane::initialize(std::shared_ptr<Scene2D> root) {
@@ -37,6 +39,18 @@ void DebugPlane::initialize(std::shared_ptr<Scene2D> root) {
     m_batchLabel->setDisplayLayer(10);
 
     root->addChild(m_batchLabel);
+
+    // 字体子系统统计（FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md §4.12）
+    m_fontLabel = std::make_shared<MRLabel>();
+    auto fontTextTransform = m_fontLabel->getComponent<Transform>();
+    fontTextTransform->setPosition(Vector3(1250.0f, 0.0f, 0.0f));
+    fontTextTransform->setSize(Vector3(700.0f, 50.0f, 0.0f));
+    m_fontLabel->setText(L"Font statistics unavailable");
+    m_fontLabel->setFontColor(0.0f, 0.55f, 0.2f, 1.0f);
+    m_fontLabel->setDisplayLayer(10);
+    m_fontLabel->setFontSize(16.0f);
+    root->addChild(m_fontLabel);
+
     applyVisibility();
 }
 
@@ -68,6 +82,25 @@ void DebugPlane::update(std::shared_ptr<FrameState> frame_state) {
         std::to_wstring(breakCount(BatchBreakReason::MaterialState)) + L"/" +
         std::to_wstring(breakCount(BatchBreakReason::Geometry)) + L"/" +
         std::to_wstring(breakCount(BatchBreakReason::OrderBarrier)));
+
+    // 字体统计：请求/命中、就绪/失败、页与回收、子区域上传量
+    if (m_fontLabel) {
+        if (const auto fontManager = GlobalObject::getInstance().getFontManager()) {
+            const auto& fontStats = fontManager->GetStatistics();
+            m_fontLabel->setText(
+                L"Font Req:" + std::to_wstring(fontStats.glyphRequests) +
+                L" Hit:" + std::to_wstring(fontStats.glyphCacheHits) +
+                L" Ready:" + std::to_wstring(fontStats.glyphReadyTotal) +
+                L" Failed:" + std::to_wstring(fontStats.glyphFailedTotal) +
+                L" Sync:" + std::to_wstring(fontStats.mainThreadGenerateCalls) +
+                L" Pages:" + std::to_wstring(fontStats.pageCount) +
+                L"(+" + std::to_wstring(fontStats.pagesCreated) +
+                L",-recycled:" + std::to_wstring(fontStats.pagesRecycled) + L")" +
+                L" Upload:" + std::to_wstring(fontStats.uploadCount) +
+                L"/" + std::to_wstring(fontStats.uploadBytes) + L"B" +
+                L" QPeak:" + std::to_wstring(fontStats.pendingRequestPeak));
+        }
+    }
 }
 
 void DebugPlane::setVisible(bool visible) {
@@ -92,6 +125,9 @@ void DebugPlane::applyVisibility() {
     }
     if (m_batchLabel) {
         m_batchLabel->setVisible(m_visible);
+    }
+    if (m_fontLabel) {
+        m_fontLabel->setVisible(m_visible);
     }
 }
 } // morrow

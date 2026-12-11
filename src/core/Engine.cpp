@@ -289,6 +289,12 @@ void Engine::addFonts(const std::vector<FontInfo>& fontsUrl) {
     GlobalObject::getInstance().getFontManager()->addFonts(fontsUrl);
 }
 
+const FontStatistics& Engine::getFontStatistics() const {
+    static const FontStatistics empty{};
+    const auto fontManager = GlobalObject::getInstance().getFontManager();
+    return fontManager ? fontManager->GetStatistics() : empty;
+}
+
 void Engine::setFPS(int32_t fps) {
     m_fpsController->setFPS(fps);
 }

@@ -37,6 +37,11 @@ public:
 
     int32_t GetSize() const { return m_textureInfo->imageWidth; }
 
+    // 上传统计（累计）
+    uint64_t GetUploadCount() const { return m_uploadCount; }
+
+    uint64_t GetUploadBytes() const { return m_uploadBytes; }
+
     /// Texture 虚函数：句柄无效则建句柄并只分配显存（空数据 glTexImage2D），
     /// 页脏则一次子区域上传。由材质绑定时调用，见类注释。
     void render(FrameStateSharedPtr frameState) override;
@@ -55,6 +60,8 @@ private:
     int32_t m_dirtyY0 = 0;
     int32_t m_dirtyX1 = 0;
     int32_t m_dirtyY1 = 0;
+    uint64_t m_uploadCount = 0;
+    uint64_t m_uploadBytes = 0;
 };
 } // morrow
 

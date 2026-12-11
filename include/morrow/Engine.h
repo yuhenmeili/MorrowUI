@@ -24,6 +24,7 @@ class DebugPlane;
 class Platform;
 class MainThreadDispatcher;
 class FPSController;
+struct FontStatistics;
 
 struct EngineOptions {
     bool multithread = true;
@@ -122,6 +123,10 @@ public:
     [[nodiscard]] FrameStateSharedPtr getFrameState() const;
 
     void addFonts(const std::vector<FontInfo>& fontsUrl);
+
+    /// 字体子系统累计统计（字形请求/命中/失败、页数与回收、子区域上传量等；
+    /// 见 FontStatistics.h）。只读视图，接入调试覆盖层与验收断言用。
+    [[nodiscard]] const FontStatistics& getFontStatistics() const;
 
     /// 运行中调整渲染循环的目标帧率（语义同 EngineOptions::targetFPS；
     /// 0 = 不限帧）。

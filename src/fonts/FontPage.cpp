@@ -44,18 +44,25 @@ bool FontPage::TryPlace(int32_t width, int32_t height, int32_t& outX, int32_t& o
     if (width + kAtlasPadding > size || height + kAtlasPadding > size) {
         return false; // 单元本身超过页尺寸
     }
-    if (m_cursorX + width + kAtlasPadding > size) {
-        m_cursorX = kAtlasPadding;
-        m_cursorY += m_rowHeight + kAtlasPadding;
-        m_rowHeight = 0;
+    // 先在局部变量里试，成功才提交游标：调用方可能按页扫描试放，
+    // 失败路径不得污染该页的装箱状态
+    int32_t nextX = m_cursorX;
+    int32_t nextY = m_cursorY;
+    int32_t nextRowHeight = m_rowHeight;
+    if (nextX + width + kAtlasPadding > size) {
+        nextX = kAtlasPadding;
+        nextY += nextRowHeight + kAtlasPadding;
+        nextRowHeight = 0;
     }
-    if (m_cursorY + height + kAtlasPadding > size) {
-        return false; // 页放不下：调用方新建下一页
+    if (nextY + height + kAtlasPadding > size) {
+        return false; // 页放不下：调用方新建下一页或触发回收
     }
-    m_rowHeight = std::max(m_rowHeight, height);
-    outX = m_cursorX;
-    outY = m_cursorY;
-    m_cursorX += width + kAtlasPadding;
+    nextRowHeight = std::max(nextRowHeight, height);
+    outX = nextX;
+    outY = nextY;
+    m_cursorX = nextX + width + kAtlasPadding;
+    m_cursorY = nextY;
+    m_rowHeight = nextRowHeight;
     return true;
 }
 
@@ -124,5 +131,7 @@ void FontPage::UploadDirtyRegion() {
     // 同一纹理对象内容变化：递增修订号，供背景模糊等内容缓存签名识别。
     markContentDirty();
     m_dirty = false;
+    ++m_uploadCount;
+    m_uploadBytes += static_cast<uint64_t>(width) * height;
 }
 } // morrow

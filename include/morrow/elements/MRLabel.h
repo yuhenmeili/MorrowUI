@@ -29,6 +29,8 @@ public:
     /// 创建一个空文本组件。
     MRLabel();
 
+    ~MRLabel() override;
+
     /// 设置显示文字和字体名称。
     void setText(const std::wstring& text, const std::string& fontName = "default");
 
@@ -100,10 +102,14 @@ private:
     std::shared_ptr<DynamicFont> m_font;
     // 已绑定的图集页数；与字体的 GetPageCount() 不一致时下一帧重绑
     uint32_t m_boundPageCount = 0;
+    // 本 Label 用到的图集页掩码（登记到字体，供页回收选页）
+    uint32_t m_pageUsageMask = 0;
     // 尚未就绪（Pending）的字形码点：有字形刚落盘时只重建 Mesh，不重新布局
     //（就绪前后 advance 不变）。列表为空后零开销。
     std::vector<int32_t> m_waitingGlyphs;
     uint64_t m_glyphReadyEpoch = 0;
+    // 字体布局代次快照：页回收使字形记录失效时触发重新布局
+    uint64_t m_layoutEpochSeen = 0;
     std::wstring m_text;
     std::string m_fontName;
     float m_fontSize = 32.0f;

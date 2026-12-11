@@ -119,6 +119,26 @@ public:
     // 字体字节（GlyphWorker 在途任务的存活保障）
     const std::shared_ptr<std::vector<unsigned char>>& GetFontData() const { return m_fontData; }
 
+    // ── 页回收（FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md §4.8）──
+    // Label 布局时登记自己用到的页掩码；析构 / 换字体时注销。
+    // 回收选存活 Label 引用数最小的页（并列取最早创建）：零引用页立即复用；
+    // 仍被引用的页隔离到下一帧帧首（Mesh 还引用旧单元，立即复用会花字一帧）。
+    void SetPageUsage(const void* owner, uint32_t pageMask) {
+        if (pageMask != 0) {
+            m_pageUsage[owner] = pageMask;
+        } else {
+            m_pageUsage.erase(owner);
+        }
+    }
+
+    void ClearPageUsage(const void* owner) { m_pageUsage.erase(owner); }
+
+    // 帧首：解除上一帧的回收页隔离（FontManager::applyAsyncResults 调用）。
+    void OnFrameBegin() { m_quarantinedPage = -1; }
+
+    // 累计统计汇总（主线程；Engine::getFontStatistics / 调试覆盖层消费）
+    void AccumulateStatistics(struct FontStatistics& out) const;
+
     // 设置抗锯齿质量 (0-3)。SDF 光栅化下不再参与渲染，仅为兼容保留。
     void SetAntialiasingQuality(int32_t quality);
 
@@ -151,8 +171,11 @@ private:
     // 同步模式：内联生成全部待处理请求（等于异步模式的工线程 + 帧首套用压缩到一步）。
     void GeneratePendingInline();
 
-    // 新建一页（超过 FONT_MAX_PAGES 时失败；页回收落地前无淘汰）
+    // 新建一页（超过 FONT_MAX_PAGES 时先触发页回收）
     bool EnsureNewPage();
+
+    // 回收一页：按存活 Label 引用计数选页，失效该页字形记录并递增布局代次。
+    bool RecyclePage();
 
 private:
     stbtt_fontinfo m_fontInfo;
@@ -161,6 +184,11 @@ private:
     // ── 图集分页 ──
     // 页按需追加；新页不改变任何已有字形的 UV / 单元位置，不重建任何 Mesh。
     std::vector<std::shared_ptr<FontPage>> m_pages;
+    // 页引用登记（owner = MRLabel this；掩码位 = 该 Label 用到的页）
+    std::unordered_map<const void*, uint32_t> m_pageUsage;
+    // 本帧被回收且仍被引用的页：帧首隔离解除前不得再装箱（新单元内容会
+    // 覆盖仍被引用的旧字形）。零引用页回收后此值为 -1（立即复用）。
+    int32_t m_quarantinedPage = -1;
 
     // 字符缓存（单一参考字号）
     GlyphCache m_glyphCache;
@@ -171,6 +199,16 @@ private:
     uint64_t m_layoutEpoch = 1;
     bool m_asyncGeneration = false;
     uint32_t m_fontId = 0;
+
+    // ── 统计计数（主线程；汇总见 AccumulateStatistics）──
+    uint64_t m_glyphRequests = 0;
+    uint64_t m_glyphCacheHits = 0;
+    uint64_t m_glyphReadyTotal = 0;
+    uint64_t m_glyphFailedTotal = 0;
+    uint64_t m_mainThreadGenerateCalls = 0;
+    uint64_t m_pagesCreated = 0;
+    uint64_t m_pagesRecycled = 0;
+    uint64_t m_pendingRequestPeak = 0;
 
     // 渲染设置
     int32_t m_aaQuality = 1; // 抗锯齿质量（SDF 光栅化下不再使用，保留 API 兼容）

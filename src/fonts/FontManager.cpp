@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <future>
@@ -48,6 +49,7 @@ struct FontManager::Impl {
     std::unordered_map<uint32_t, DynamicFontSharedPtr> m_fontsById;
 
     std::unique_ptr<GlyphWorker> m_worker;
+    FontStatistics m_statsCache;
 
     bool m_defaultFontEnabled = true;
     bool m_preloadStarted = false;
@@ -147,6 +149,10 @@ void FontManager::setGlyphWakeCallback(std::function<void()> callback) {
 }
 
 void FontManager::applyAsyncResults() {
+    // 帧首：解除上一帧的回收页隔离（同步 / 异步模式都要做）
+    for (auto& entry : m_impl->m_fontsById) {
+        entry.second->OnFrameBegin();
+    }
     if (!m_impl->m_worker) {
         return;
     }
@@ -175,6 +181,15 @@ void FontManager::applyAsyncResults() {
             it->second->NotifyGlyphsReady();
         }
     }
+}
+
+const FontStatistics& FontManager::GetStatistics() {
+    auto& stats = m_impl->m_statsCache;
+    stats = FontStatistics{};
+    for (auto& entry : m_impl->m_fontsById) {
+        entry.second->AccumulateStatistics(stats);
+    }
+    return stats;
 }
 
 void FontManager::dispatchPendingRequests() {
