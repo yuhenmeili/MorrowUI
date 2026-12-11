@@ -6,11 +6,15 @@
 #include "GLTFLoader.h"
 #include "GpuTypes.h"
 
+#include <atomic>
 #include <cstring>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include "morrow/DriverEnums.h"
 #include "morrow/utils/Log.h"
+#include "ThreadName.h"
 #include "tinygltf/tiny_gltf.h"
 
 namespace morrow {
@@ -25,15 +29,54 @@ static SamplerMinFilter toMinFilter(int filter);
 static SamplerMagFilter toMagFilter(int filter);
 
 // ---------------------------------------------------------------------------
+// 在途解析线程登记（4.4-4）：此前 detach——进程退出时线程可能仍在解析并
+// 访问已析构的静态对象。改为可 join：每个线程带完成标志，新任务入队时
+// 回收已完成线程（join 已完成线程立即返回），关停时 joinPending 全量汇合。
+// 主线程专用（loadAsync / joinPending 均由主线程调用），互斥只护登记表。
+// ---------------------------------------------------------------------------
+namespace {
+struct PendingGltfThread {
+    std::thread thread;
+    std::shared_ptr<std::atomic<bool>> done;
+};
+std::mutex g_gltfThreadsMutex;
+std::vector<PendingGltfThread> g_gltfThreads;
+}  // namespace
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 void GLTFLoader::loadAsync(const std::string& path, GLTFLoadCallback callback) {
-    std::thread([path, callback]() {
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    std::thread t([path, callback = std::move(callback), done]() {
+        SetCurrentThreadName("morrow-gltf");
         std::string error;
         auto scene = parse(path, error);
         callback(std::move(scene), error);
-    }).detach();
+        done->store(true, std::memory_order_release);
+    });
+    std::lock_guard<std::mutex> lock(g_gltfThreadsMutex);
+    // 回收已完成线程，长时运行的连续加载不累积
+    for (auto it = g_gltfThreads.begin(); it != g_gltfThreads.end();) {
+        if (it->done->load(std::memory_order_acquire)) {
+            it->thread.join();
+            it = g_gltfThreads.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    g_gltfThreads.push_back({std::move(t), std::move(done)});
+}
+
+void GLTFLoader::joinPending() {
+    std::lock_guard<std::mutex> lock(g_gltfThreadsMutex);
+    for (auto& pending : g_gltfThreads) {
+        if (pending.thread.joinable()) {
+            pending.thread.join();
+        }
+    }
+    g_gltfThreads.clear();
 }
 
 std::shared_ptr<GLTFScene> GLTFLoader::loadSync(const std::string& path, std::string& outError) {

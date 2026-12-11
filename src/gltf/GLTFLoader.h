@@ -40,6 +40,14 @@ public:
      */
     static std::shared_ptr<GLTFScene> loadSync(const std::string& path,
                                                std::string&        outError);
+
+    /**
+     * 等待全部在途异步解析线程结束并回收（关停协议阶段 2 调用）。
+     * 解析线程此前 detach：进程退出时可能仍在解析并访问已析构的静态对象
+     *（评估文档 4.4-4）。引擎关停时必须先汇合，使解析线程的生命周期
+     * 覆盖在 Engine 存活期内。
+     */
+    static void joinPending();
 };
 
 } // namespace morrow

@@ -5,6 +5,7 @@
 #include "GlobalObject.h"
 
 #include "FontManager.h"
+#include "GLTFLoader.h"
 #include "TextureManager.h"
 #include "ui/effects/BackdropBlurManager.h"
 #include "ssbo/SSBOManager.h"
@@ -21,6 +22,10 @@ void GlobalObject::destroyResources()
     if (m_fontManager) {
         m_fontManager->shutdown();
     }
+    // GLTF 在途解析线程汇合：detach 线程可能在进程退出时访问已析构的静态
+    // 对象（4.4-4）；此时 MainThreadDispatcher 已停（阶段 1），在途结果的
+    // 回调 post 不再被接收，随解析完成自然丢弃
+    GLTFLoader::joinPending();
     BackdropBlurManager::getInstance().destroy();
     m_fontManager.reset();
     m_textureManager.reset();
