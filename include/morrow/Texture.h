@@ -122,6 +122,11 @@ protected:
 
     bool deployTexture();
 
+    /// 像素内容已变但纹理对象未替换时调用（动态图集类纹理的子区域上传后）。
+    /// 背景模糊等内容缓存的签名依赖 getRevision()，同一纹理对象换内容必须
+    /// 递增修订号，否则缓存签名识别不到变化。
+    void markContentDirty() { ++m_revision; }
+
 private:
     void startLoadImage();
 

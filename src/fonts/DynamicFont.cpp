@@ -105,18 +105,6 @@ uint64_t DynamicFont::GetTextureAtlasVersion() const {
     return m_textureAtlasVersion;
 }
 
-float DynamicFont::CalculateTextWidth(const std::wstring& text, float fontSize) {
-    float width = 0.0f;
-    for (wchar_t c : text) {
-        const FontGlyph glyph = GetGlyph(static_cast<int32_t>(c), fontSize);
-        if (glyph.generated) {
-            width += glyph.advance + m_charSpacing;
-        }
-    }
-    FlushPendingUploads();
-    return width;
-}
-
 void DynamicFont::SetAntialiasingQuality(int32_t quality) {
     m_aaQuality = quality;
 }
@@ -231,8 +219,9 @@ bool DynamicFont::GenerateGlyphToAtlas(int32_t codepoint, GlyphCache& cache) {
     }
     // 更新行高
     m_currentRowHeight = std::max(m_currentRowHeight, static_cast<int32_t>(glyph.height));
-    // 延迟上传：加入待提交列表，由 FlushPendingUploads / EnsureStringGlyphs 整批提交
-    m_pendingUploads.push_back({ m_currentX, m_currentY, sdfWidth, sdfHeight, bitmap });
+    // 写入图集镜像并扩大脏矩形；GPU 上传惰性发生在图集纹理被材质绑定时
+    //（FontTexture::render），写入路径不触发任何 GL 调用。
+    m_textureAtlas->WriteCell(m_currentX, m_currentY, sdfWidth, sdfHeight, bitmap.data());
     // 设置纹理坐标 (归一化)
     glyph.texCoordX = static_cast<float>(m_currentX) / m_atlasWidth;
     glyph.texCoordY = static_cast<float>(m_currentY) / m_atlasHeight;
@@ -252,8 +241,8 @@ bool DynamicFont::ExpandTextureAtlas() {
 }
 
 bool DynamicFont::CreateTextureAtlas(int32_t width, int32_t height) {
-    // 不立即 Initialize()：GPU 纹理与整图部署延迟到首个字形 FlushToGPU，
-    // 避免启动期为空图集做 4MB/16MB 级全量上传（见 FontTexture::FlushToGPU）。
+    // GPU 纹理与显存分配延迟到首个字形随材质绑定时发生（FontTexture::render），
+    // 避免启动期为空图集做 4MB/16MB 级上传。
     auto newAtlas = std::make_shared<FontTexture>(width, height);
 
     // 扩容会替换纹理对象，同时改变归一化 UV 的分母。
@@ -269,10 +258,8 @@ bool DynamicFont::CreateTextureAtlas(int32_t width, int32_t height) {
     m_currentY = ATLAS_PADDING;
     m_currentRowHeight = 0;
 
-    // 旧图集的待上传区域不能提交到新图集。
-    m_pendingUploads.clear();
-
     // 图集扩容后重建全部字形（单一参考字号缓存）。
+    // 重建逐个写入新图集镜像并累积脏矩形，首次绑定时一次性上传。
     std::vector<int32_t> cachedCodepoints;
     cachedCodepoints.reserve(m_glyphCache.glyphs.size());
     for (auto& pair : m_glyphCache.glyphs) {
@@ -289,30 +276,5 @@ bool DynamicFont::CreateTextureAtlas(int32_t width, int32_t height) {
     }
 
     return true;
-}
-
-void DynamicFont::UploadBitmapToTexture(int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* bitmap) {
-    if (m_textureAtlas) {
-        m_textureAtlas->UpdateRegion(x, y, width, height, bitmap);
-        m_textureAtlas->FlushToGPU();
-    }
-}
-
-void DynamicFont::FlushPendingUploads() {
-    if (!m_textureAtlas) return;
-    for (const auto& p : m_pendingUploads) {
-        if (!p.bitmap.empty()) {
-            m_textureAtlas->UpdateRegion(p.x, p.y, p.width, p.height, p.bitmap.data());
-        }
-    }
-    m_textureAtlas->FlushToGPU();
-    m_pendingUploads.clear();
-}
-
-void DynamicFont::EnsureStringGlyphs(const std::wstring& text, float fontSize) {
-    for (wchar_t c : text) {
-        GetGlyph(static_cast<int32_t>(c), fontSize);
-    }
-    FlushPendingUploads();
 }
 } // morrow

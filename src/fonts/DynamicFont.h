@@ -59,10 +59,7 @@ public:
     // 获取当前字体图集版本。图集扩容/重建后版本会递增。
     uint64_t GetTextureAtlasVersion() const;
 
-    // 计算文本宽度
-    float CalculateTextWidth(const std::wstring& text, float fontSize);
-
-    // 设置抗锯齿质量 (0-3, 0=无抗锯齿, 3=高质量)
+    // 设置抗锯齿质量 (0-3)。SDF 光栅化下不再参与渲染，仅为兼容保留。
     void SetAntialiasingQuality(int32_t quality);
 
     // 设置字符间距
@@ -72,12 +69,6 @@ public:
 
     // 设置行间距
     void SetLineSpacing(float spacing);
-
-    /// 将当前延迟的上传一次性提交到 GPU（整串/整批只提交一次时调用）
-    void FlushPendingUploads();
-
-    /// 确保字符串所需字形已生成并一次性提交纹理更新；渲染前调用可实现「整串提交一次」
-    void EnsureStringGlyphs(const std::wstring& text, float fontSize);
 
 private:
     struct GlyphCache {
@@ -102,16 +93,6 @@ private:
 
     // 创建新的纹理图集
     bool CreateTextureAtlas(int32_t width, int32_t height);
-
-    // 将位图数据上传到纹理（内部用：现为延迟到 FlushPendingUploads）
-    void UploadBitmapToTexture(int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* bitmap);
-
-private:
-    struct PendingUpload {
-        int32_t x = 0, y = 0, width = 0, height = 0;
-        std::vector<unsigned char> bitmap;
-    };
-    std::vector<PendingUpload> m_pendingUploads;
 
 private:
     stbtt_fontinfo m_fontInfo;

@@ -317,8 +317,6 @@ void MRLabel::processTextLayout() {
     // 计算文本总尺寸
     m_textWidth = maxLineWidth;
     m_textHeight = m_lines.size() * metrics.lineHeight * m_lineSpacing;
-    // 本串所需字形已在本轮 GetGlyph 中生成，整串一次性提交到 GPU
-    m_font->FlushPendingUploads();
 }
 
 //核心对齐应用函数（局部坐标系：左上角为 (0,0)，x 向右、y 向下，与 Transform 的 localPosition=左上角 一致）
