@@ -70,8 +70,10 @@ enum CommandType {
     Cmd_CreateUBO,
     Cmd_UpdateUBO,
     Cmd_BindUBO,
+    Cmd_DeleteUBO,
     Cmd_CreateSSBO,
     Cmd_UpdateSSBO,
+    Cmd_DeleteSSBO,
     Cmd_CheckSSBOSupport,
     Cmd_SyncRenderThread,
     Cmd_ReflectSSBOBlock,
@@ -153,6 +155,14 @@ struct CreateVBOPayload {
 
 struct DeleteVBOPayload {
     HwVBO vbo{0};
+};
+
+struct DeleteUBOPayload {
+    HwUBO ubo{0};
+};
+
+struct DeleteSSBOPayload {
+    HwSSBO ssbo{0};
 };
 
 struct DrawVBOPayload {
@@ -578,6 +588,12 @@ void RenderDeviceProxy::syncRenderThread() {
     result.get();
 }
 
+uint32_t RenderDeviceProxy::auditLiveGpuResources(const char* context) const {
+    // 单线程：设备即本线程对象；多线程：调用方保证已 syncRenderThread()、
+    // 渲染线程空闲（关停协议阶段 4 的前置条件），直读注册表安全。
+    return m_realDevice->auditLiveGpuResources(context);
+}
+
 SSBOReflectedLayout RenderDeviceProxy::reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) {
     if (!m_threaded)
         return m_realDevice->reflectSSBOBlock(program, blockName);
@@ -803,6 +819,15 @@ void RenderDeviceProxy::bindUBO(HwGPUProgram program, HwUBO ubo, const std::stri
     pl->bindingPoint = bindingPoint;
 }
 
+void RenderDeviceProxy::deleteUBO(HwUBO ubo) {
+    if (!m_threaded) {
+        m_realDevice->deleteUBO(ubo);
+        return;
+    }
+    auto* pl = CMD_BUF.push<DeleteUBOPayload>(Cmd_DeleteUBO);
+    pl->ubo = ubo;
+}
+
 // ---------------------------------------------------------------------------
 // SSBO
 // ---------------------------------------------------------------------------
@@ -828,6 +853,15 @@ void RenderDeviceProxy::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboDa
     pl->ssbo = ssbo;
     pl->ssboData = std::move(ssboData);
     pl->bindingPoint = bindingPoint;
+}
+
+void RenderDeviceProxy::deleteSSBO(HwSSBO ssbo) {
+    if (!m_threaded) {
+        m_realDevice->deleteSSBO(ssbo);
+        return;
+    }
+    auto* pl = CMD_BUF.push<DeleteSSBOPayload>(Cmd_DeleteSSBO);
+    pl->ssbo = ssbo;
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,6 +1221,18 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                 auto* pl = static_cast<DeleteVBOPayload*>(p);
                 if (pl->vbo.isValid())
                     m_realDevice->deleteVBO(pl->vbo);
+                break;
+            }
+            case Cmd_DeleteUBO: {
+                auto* pl = static_cast<DeleteUBOPayload*>(p);
+                if (pl->ubo.isValid())
+                    m_realDevice->deleteUBO(pl->ubo);
+                break;
+            }
+            case Cmd_DeleteSSBO: {
+                auto* pl = static_cast<DeleteSSBOPayload*>(p);
+                if (pl->ssbo.isValid())
+                    m_realDevice->deleteSSBO(pl->ssbo);
                 break;
             }
             case Cmd_DrawVBO: {

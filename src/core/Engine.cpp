@@ -1,7 +1,9 @@
 #include "morrow/Engine.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <stdexcept>
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -20,6 +22,9 @@
 #include "FPSController.h"
 #include "ui/effects/BackdropBlurManager.h"
 #include "debug/SceneDumper.h"
+#include "GPUResourceDomain.h"
+#include "RenderBatchPool.h"
+#include "morrow/StaticAtlasManager.h"
 #if MORROW_ENABLE_DEBUG_OVERLAY
 #include "debug/DebugPlane.h"
 #endif
@@ -28,6 +33,14 @@
 
 namespace morrow {
 Engine::Engine(const EngineOptions& options) {
+    // 重建策略（决策点 1 = 明确禁止）：全局服务一经 destroy() 不再重建，
+    // 同进程重建引擎不受支持——确需重启请另起新进程。替代原先在此处
+    // 解引用已销毁 FontManager 的段错误（1.5 形态 2）。
+    if (!GlobalObject::getInstance().getRenderingThread()) {
+        LOG_E("Engine: same-process re-creation after engine shutdown is not " "supported; start a new process instead");
+        throw std::runtime_error("MorrowUI: engine re-creation in the same process after shutdown is " "not supported (start a new process instead)");
+    }
+
     WindowInfo windowInfo = options.windowInfo;
     windowInfo.samples = std::max(options.samples, 1);
 
@@ -124,24 +137,63 @@ Engine::Engine(const EngineOptions& options) {
 }
 
 Engine::~Engine() {
-    m_mainThreadDispatcher->shutdown();
+    // ── 显式关停协议（docs/road_map/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.3）──
+    // 五阶段，每阶段有后置条件；GPU 删除统一经 GPUResourceDomain 出口，
+    // 顺序正确性由本协议保证，不再依赖散落的注释约定。
 
-    // 销毁顺序（GPU 资源删除依赖存活的渲染线程，必须先于 GlobalObject::destroy）：
-    //   调试覆盖层 → 帧上下文 → 平台窗口（含 Scene2D UI 树 / BatchManager）
-    //   → 渲染线程与全局服务。
+    // 阶段 1：停帧循环、停输入、停任务队列 —— 主线程不再产生新的渲染命令
+    m_mainThreadDispatcher->shutdown();
+    LOG_I("ENGINE_DTOR: stage1 done (frame loop stopped)");
+
+    // 阶段 2：释放引擎持有的资源所有者，全部删除命令在设备存活时入队。
+    // 顺序沿用既有约定：窗口门面 → 调试覆盖层 → 帧上下文 → 平台 GPU 资源
+    //（窗口 BatchManager / Scene2D、PresentStage 的 RT/VBO）→ 批次池 → 静态图集
+    // → 模糊链 / 字体 / 纹理管理器（含内建缺省白纹理）。
+    // 注意：平台对象本体与原生窗口留到阶段 5 拆除（渲染设备持有平台强引用，
+    // 窗口对象可能存活到设备拆除之后，但其 GPU 资源已在此阶段全部释放）。
     LOG_I("ENGINE_DTOR: begin");
-    // 窗口门面先释放（持有内部 PlatformWindow 强引用），避免窗口存活到
-    // GlobalObject::destroy 之后析构（GPU 资源顺序）
     m_windowFacades.clear();
     m_debugPlane.reset();
     m_frameState.reset();
-    LOG_I("ENGINE_DTOR: frameState done, renderingThread={}",
-          static_cast<bool>(GlobalObject::getInstance().getRenderingThread()));
-    m_platform.reset();
-    LOG_I("ENGINE_DTOR: platform done, renderingThread={}",
-          static_cast<bool>(GlobalObject::getInstance().getRenderingThread()));
+    if (m_platform) {
+        m_platform->releaseGpuResources();
+    }
+    RenderBatchPool::getInstance().clear();
+    StaticAtlasManager::getInstance().releaseGpuTextures();
+    GlobalObject::getInstance().destroyResources();
+    LOG_I("ENGINE_DTOR: stage2 done (owners released) platformCount={}", m_platform.use_count());
+
+    // 阶段 3：同步在途删除命令 —— 阶段 2 入队的删除全部执行完（GL 对象已删）
+    if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
+        if (const auto& device = renderingThread->getDevice()) {
+            device->syncRenderThread();
+        }
+    }
+    LOG_I("ENGINE_DTOR: stage3 done (pending deletes executed)");
+
+    // 阶段 4：关停审计 —— 注册表存活计数应为 0；违规者已由审计逐类型打印
+    //（MORROW_RESOURCE_AUDIT_ASSERT 构建下断言失败，其余构建仅 LOG_E）。
+    uint32_t liveResources = 0;
+    if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
+        if (const auto& device = renderingThread->getDevice()) {
+            liveResources = device->auditLiveGpuResources("ENGINE_DTOR audit");
+        }
+    }
+#if defined(MORROW_RESOURCE_AUDIT_ASSERT)
+    assert(liveResources == 0 && "GPU resources leaked at engine shutdown (see audit log above)");
+#endif
+    LOG_I("ENGINE_DTOR: stage4 done", liveResources, m_platform.use_count());
+
+    // 阶段 5：销毁设备与上下文 → 拆除原生窗口与图形上下文 → 资源域关闭；
+    // 此后任何删除都是带计数的空操作
     GlobalObject::getInstance().destroy();
-    LOG_I("ENGINE_DTOR: done");
+    LOG_I("ENGINE_DTOR: stage5 device down platformCount={}", m_platform.use_count());
+    if (m_platform) {
+        m_platform->terminate();
+        m_platform.reset();
+    }
+    GPUResourceDomain::current().close();
+    LOG_I("ENGINE_DTOR: done (droppedDeletes={})", GPUResourceDomain::current().pendingDeleteCount());
 }
 
 std::shared_ptr<Window> Engine::getWindow() const {
@@ -367,7 +419,8 @@ void Engine::render() {
     }
 
     m_mainThreadDispatcher->shutdown();
-    m_platform->terminate();
+    // 平台关停不在渲染循环末尾执行：GPU 资源所有者释放（releaseGpuResources）
+    // 与原生窗口/上下文拆除（terminate）已分别落位到 ~Engine 的协议阶段 2 / 阶段 5。
 }
 
 bool Engine::writeSceneDump(const std::string& directory) const {

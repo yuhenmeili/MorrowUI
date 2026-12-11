@@ -884,6 +884,11 @@ void GLRenderDevice::bindUBO(HwGPUProgram program, HwUBO ubo, const std::string&
     }
 }
 
+void GLRenderDevice::deleteUBO(HwUBO ubo) {
+    // 注册表销毁槽位，GL 缓冲由 ~GlUBO 执行 glDeleteBuffers（须在 GL 线程调用）
+    m_registry.destroyUBO(ubo);
+}
+
 HwSSBO GLRenderDevice::createSSBOSync() {
     return m_registry.allocateSSBO();
 }
@@ -1045,6 +1050,13 @@ void GLRenderDevice::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData,
     }
 
     m_ssboFrameSectionWrites.emplace_back(ssbo, sectionIndex);
+}
+
+void GLRenderDevice::deleteSSBO(HwSSBO ssbo) {
+    // 注册表销毁槽位，GL 缓冲与分段 fence 由 ~GlSSBO 清理（须在 GL 线程调用；
+    // 持久映射的 glBufferStorage 随缓冲删除解除）。
+    // 关停路径（阶段 3 sync 之后）不可能有本帧未 fence 的在途段写入。
+    m_registry.destroySSBO(ssbo);
 }
 
 void GLRenderDevice::endSSBOFrame() {

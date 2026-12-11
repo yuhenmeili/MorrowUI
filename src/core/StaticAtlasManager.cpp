@@ -98,6 +98,21 @@ TextureSharedPtr StaticAtlasManager::getOrCreateTexture(const std::string& name)
     return it->second.texture;
 }
 
+void StaticAtlasManager::releaseGpuTextures() {
+    // 关停协议阶段 2：释放已创建的图集 GPU 纹理（删除命令经资源域出口入队），
+    // 注册数据保留，下次 getOrCreateTexture 惰性重建（决策点 6）。
+    uint32_t released = 0;
+    for (auto& pair : m_atlases) {
+        if (pair.second.texture) {
+            pair.second.texture.reset();
+            ++released;
+        }
+    }
+    if (released > 0) {
+        LOG_I("StaticAtlasManager: released {} atlas GPU texture(s)", released);
+    }
+}
+
 // =========================================================================
 // 私有辅助
 // =========================================================================

@@ -51,6 +51,10 @@ public:
 
     void syncRenderThread() override;
 
+    /// 关停审计：统计后端注册表内仍存活的 GPU 对象，逐类型打印并返回总数。
+    /// 关停协议阶段 4（syncRenderThread 之后、渲染线程空闲时）调用。
+    uint32_t auditLiveGpuResources(const char* context) const;
+
     void bindPipelineState(const GraphicsPipelineState& state) override;
 
     //----------------------------------------------------------VBO------------------------------------------------
@@ -110,10 +114,14 @@ public:
 
     void bindUBO(HwGPUProgram program, HwUBO ubo, const std::string& blockName, uint32_t bindingPoint) override;
 
+    void deleteUBO(HwUBO ubo) override;
+
     //---------------------------------------------------SSBO---------------------------------------------------
     HwSSBO createSSBO() override;
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) override;
+
+    void deleteSSBO(HwSSBO ssbo) override;
 
     void* insertFence() override;
 

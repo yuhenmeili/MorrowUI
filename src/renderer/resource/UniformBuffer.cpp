@@ -4,6 +4,7 @@
 
 #include "UniformBuffer.h"
 #include "morrow/scene3d/FrameState.h"
+#include "GPUResourceDomain.h"
 #include "GlobalObject.h"
 #include "morrow/OrthographicCamera.h"
 #include "RenderDeviceProxy.h"
@@ -15,9 +16,9 @@ UniformBuffer::UniformBuffer() {
 }
 
 UniformBuffer::~UniformBuffer() {
-    if (m_globalUBO.isValid()) {
-        //TODO release ubo
-    }
+    // 补齐删除出口（原 TODO release ubo）：UBO 归本对象独占，删除统一经
+    // 资源域出口（方案 A）。
+    GPUResourceDomain::current().deleteUBO(m_globalUBO);
 }
 
 void UniformBuffer::update(std::shared_ptr<FrameState> frameState) {

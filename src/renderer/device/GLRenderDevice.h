@@ -122,12 +122,18 @@ public:
 
     void bindUBO(HwGPUProgram program, HwUBO ubo, const std::string& blockName, uint32_t bindingPoint);
 
+    /// 删除 UBO（GL 线程）：销毁注册表槽位，GL 缓冲随 ~GlUBO 删除
+    void deleteUBO(HwUBO ubo);
+
     //---------------------------------------------------SSBO---------------------------------------------------
     HwSSBO createSSBOSync();
 
     void createSSBORender(HwSSBO handle);
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint);
+
+    /// 删除 SSBO（GL 线程）：销毁注册表槽位，GL 缓冲与分段 fence 随 ~GlSSBO 删除
+    void deleteSSBO(HwSSBO ssbo);
 
     /// 帧边界（GL 线程）：对本帧已写入的 SSBO 环形分段插入 fence，并推进帧序号。
     /// 由 RenderDeviceProxy 在帧末（executeFrame 后 / 单线程 endFrame 内）调用。
@@ -156,6 +162,11 @@ public:
     // ── 内部辅助 ──
     ResourceRegistry& getRegistry() {
         return m_registry;
+    }
+
+    /// 关停审计：统计注册表内仍存活的 GPU 对象（应在渲染线程空闲时调用）
+    uint32_t auditLiveGpuResources(const char* context) const {
+        return m_registry.logLiveResources(context);
     }
 
 private:

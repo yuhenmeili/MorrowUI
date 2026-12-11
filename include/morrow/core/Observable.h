@@ -75,9 +75,18 @@ public:
                 return;
             }
 
-            for (const auto& slot : state->slots) {
-                if (slot && slot->id == m_id) {
-                    slot->connected = false;
+            // 立即移除槽位（而非仅标记 connected=false）：被断开的 observer
+            // 连同其回调捕获链必须随 disconnect 一起释放。否则"断开后不再
+            // notify 的 Observable"（如引擎关停路径上的 EngineEvents）会把
+            // 回调捕获的对象链（frameState→BatchManager→材质→纹理）一直拖到
+            // Observable 自身析构，活过整个关停协议，被关停审计判为泄漏。
+            // notify() 以 snapshot 派发、回调内再检查 connected，回调中
+            // disconnect（含自身）不影响本次派发的迭代安全。
+            auto& slots = state->slots;
+            for (auto it = slots.begin(); it != slots.end(); ++it) {
+                if (*it && (*it)->id == m_id) {
+                    (*it)->connected = false;
+                    slots.erase(it);
                     break;
                 }
             }

@@ -9,6 +9,7 @@
 
 #include "BatchDataDefine.h"
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "morrow/utils/Log.h"
 #include "morrow/utils/Log.h"
 #include "RenderDeviceProxy.h"
@@ -18,15 +19,9 @@
 namespace morrow {
 VertexArray::~VertexArray() {
     if (m_vbo.isValid()) {
-        // 销毁顺序防护：引擎关闭后渲染线程可能已先于 UI 树析构，
-        // 此时 GPU 资源已随设备销毁，跳过删除命令即可。
-        auto renderingThread = GlobalObject::getInstance().getRenderingThread();
-        LOG_I("VA_DTOR: renderingThread={} device={}",
-              static_cast<bool>(renderingThread),
-              renderingThread ? static_cast<bool>(renderingThread->getDevice()) : false);
-        if (renderingThread && renderingThread->getDevice()) {
-            renderingThread->getDevice()->deleteVBO(m_vbo);
-        }
+        // 删除统一经资源域出口（方案 A）：设备存活则转发，引擎已关停则
+        // 计数丢弃——判断逻辑只存在于 GPUResourceDomain 一处。
+        GPUResourceDomain::current().deleteVBO(m_vbo);
         m_vbo = HwVBO{0};
     }
 }

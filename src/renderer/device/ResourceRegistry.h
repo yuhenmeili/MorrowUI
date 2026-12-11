@@ -87,6 +87,27 @@ public:
 
     GlRenderTarget* getRenderTarget(HwRenderTarget handle) const;
 
+    // ═══════════════════════════════════════════════════════════════
+    // 关停审计（对照 Godot ~RID_Alloc 的泄漏报告）
+    //   统计仍存活的 GPU 对象（非空槽位）。关停协议阶段 4（sync 之后、
+    //   渲染线程空闲时）调用；违规者按类型逐项打印并返回总数。
+    // ═══════════════════════════════════════════════════════════════
+
+    uint32_t liveTexture2DCount() const;
+
+    uint32_t liveVBOCount() const;
+
+    uint32_t liveUBOCount() const;
+
+    uint32_t liveSSBOCount() const;
+
+    uint32_t liveGPUProgramCount() const;
+
+    uint32_t liveRenderTargetCount() const;
+
+    /// 打印仍存活的 GPU 对象（类型 + 数量），返回总数；context 用于日志定位
+    uint32_t logLiveResources(const char* context) const;
+
 private:
     template <typename T>
     static void ensureCapacity(std::vector<T*>& vec, uint32_t id) {

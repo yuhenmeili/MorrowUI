@@ -28,7 +28,7 @@ class PlatformWindow {
 public:
     PlatformWindow();
 
-    virtual ~PlatformWindow() = default;
+    virtual ~PlatformWindow();
 
     virtual bool initializeIfNeeded();
 
@@ -116,6 +116,11 @@ public:
     virtual void commitRenderPass(FrameStateSharedPtr frameState);
 
     virtual void terminate();
+
+    /// 释放窗口持有的 GPU 资源所有者（BatchManager / Scene2D），删除命令经
+    /// 资源域出口入队（须在渲染设备存活时调用，关停协议阶段 2 经平台
+    /// releaseGpuResources 触发）。幂等；不影响重建（recreate 只走 terminate）。
+    void releaseGpuOwners();
 
     /// framebuffer 尺寸（像素）。窗口未初始化时返回 {0, 0}。
     virtual Vector2 framebufferSize() const;

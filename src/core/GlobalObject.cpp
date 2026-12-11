@@ -11,12 +11,21 @@
 
 namespace morrow
 {
-void GlobalObject::destroy()
+void GlobalObject::destroyResources()
 {
-    // 先释放背景模糊链的 RT/VBO（仍需要存活的渲染设备），再拆除设备本体
+    // 关停协议阶段 2（~Engine 调用）：先释放背景模糊链的 RT/VBO（仍需要
+    // 存活的渲染设备），再释放字体（SDF 字形图集纹理）与纹理管理器
+    //（含内建缺省白纹理）。删除命令此时入队，由阶段 3 的 sync 执行。
     BackdropBlurManager::getInstance().destroy();
     m_fontManager.reset();
     m_textureManager.reset();
+}
+
+void GlobalObject::destroy()
+{
+    // 关停协议阶段 5：资源所有者已在阶段 2 释放（此处幂等重入为空操作），
+    // 只拆除设备本体。
+    destroyResources();
     m_renderingThread.reset();
 }
 

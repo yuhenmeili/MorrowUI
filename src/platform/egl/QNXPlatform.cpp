@@ -152,12 +152,19 @@ void QNXPlatform::wakeEventLoop() {
     m_qnxInputProvider->wakeEventLoop();
 }
 
-void QNXPlatform::terminate() {
-    // PresentStage 的 RT/VBO 必须在渲染设备仍存活时释放（Engine::render 末尾
-    // 统一 terminate，早于 GlobalObject::destroy）
+void QNXPlatform::releaseGpuResources() {
+    // 关停协议阶段 2：PresentStage 的 RT/VBO 与窗口 GPU 资源所有者必须在
+    // 渲染设备仍存活时释放（删除命令经资源域出口入队，阶段 3 sync 执行）
     if (m_presentStage) {
         m_presentStage->releaseResources();
     }
+    for (const auto& window : getWindows()) {
+        window->releaseGpuOwners();
+    }
+}
+
+void QNXPlatform::terminate() {
+    // 关停协议阶段 5：设备已拆除，此处只拆原生窗口与图形上下文
     for (const auto& window : getWindows()) {
         window->terminate();
     }

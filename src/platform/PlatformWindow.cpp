@@ -3,6 +3,7 @@
 //
 
 #include "PlatformWindow.h"
+#include "morrow/utils/Log.h"
 
 #include "BatchManager.h"
 #include "GlobalObject.h"
@@ -59,6 +60,21 @@ WindowEvents& PlatformWindow::events() {
 }
 
 void PlatformWindow::terminate() {
+}
+
+PlatformWindow::~PlatformWindow() = default;
+
+void PlatformWindow::releaseGpuOwners() {
+    // 窗口对象可能因设备持有平台强引用而存活到关停协议阶段 5（设备拆除）
+    // 之后，但其 GPU 资源必须先于设备销毁释放，否则 ~BatchManager /
+    // ~UniformBuffer 的删除命令会被资源域计数丢弃（阶段 4 审计即报告违规）。
+    // UI 树是父子强引用环（addChild 时子节点持父 shared_ptr），仅 reset 根
+    // 引用不会析构整棵树，须先递归断环再释放。
+    if (m_scene2D) {
+        m_scene2D->detachChildrenRecursive();
+    }
+    m_batchManager.reset();
+    m_scene2D.reset();
 }
 
 Vector2 PlatformWindow::framebufferSize() const {

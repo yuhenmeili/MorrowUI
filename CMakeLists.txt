@@ -47,6 +47,13 @@ endif()
 
 option(MORROW_ENABLE_LTO "Enable link-time optimization (-flto) in release-like builds" OFF)
 option(MORROW_ENABLE_STRIP "Strip symbols from release-like executables at link (-Wl,-s)" OFF)
+# 关停审计断言（提案 §8 决策点 2）：测试构建开启，关停审计发现存活 GPU 对象即
+# 断言失败；默认关闭（仅 LOG_E 日志）。
+option(MORROW_ENABLE_RESOURCE_AUDIT_ASSERT
+       "Assert on live GPU resources at engine shutdown audit (for test builds)" OFF)
+if(MORROW_ENABLE_RESOURCE_AUDIT_ASSERT)
+    add_definitions(-DMORROW_RESOURCE_AUDIT_ASSERT=1)
+endif()
 
 if(MSVC)
     string(APPEND CMAKE_CXX_FLAGS " /GR /std:c++17")

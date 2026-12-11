@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "morrow/PerspectiveCamera.h"
 #include "RenderDeviceProxy.h"
 #include "Scene3DUBO.h"
@@ -186,11 +187,16 @@ MeshRenderer3D::~MeshRenderer3D() {
     if (!m_impl)
         return;
 
+    // 删除统一经资源域出口（方案 A）：设备存活则转发，引擎已关停则计数丢弃。
     for (auto& prim : m_impl->prims) {
         if (prim.vbo.isValid()) {
-            RENDERINGTHREAD->deleteVBO(prim.vbo);
+            GPUResourceDomain::current().deleteVBO(prim.vbo);
             prim.vbo = HwVBO{0};
         }
+    }
+    if (m_impl->drawUbo.isValid()) {
+        GPUResourceDomain::current().deleteUBO(m_impl->drawUbo);
+        m_impl->drawUbo = HwUBO{0};
     }
 }
 }  // namespace morrow

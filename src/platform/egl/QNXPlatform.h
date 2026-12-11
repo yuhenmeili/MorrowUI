@@ -43,6 +43,8 @@ public:
     /// 唤醒空闲等待（RenderingThread::requestRender 在 worker 任务投递时调用）
     void wakeEventLoop() override;
 
+    void releaseGpuResources() override;
+
     void terminate() override;
 
     InputEventsManagerSharedPtr getInputManager() override;

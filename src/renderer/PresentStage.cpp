@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "PlatformWindow.h"
 #include "morrow/utils/Log.h"
 
@@ -119,7 +120,7 @@ void PresentStage::releaseResources() {
         m_contentRTCreated = false;
     }
     if (m_quadVBO.isValid()) {
-        RENDERINGTHREAD->deleteVBO(m_quadVBO);
+        GPUResourceDomain::current().deleteVBO(m_quadVBO);
         m_quadVBO = HwVBO{0};
     }
     m_quadUploaded = false;

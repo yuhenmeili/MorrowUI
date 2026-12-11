@@ -10,6 +10,7 @@
 #include <iostream>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "MathUtils.h"
 #include "PixelFormat.h"
 #include "TextureLoader.h"
@@ -61,16 +62,12 @@ Texture::Texture(ImageType imageType) {
 
 Texture::~Texture() {
     LOG_I("cleanupGPU texture {}", getImageInfo().c_str());
-    // 销毁顺序防护（同 ~VertexArray）：引擎关闭后渲染线程 / 纹理管理器可能已先行
-    // 拆除（如静态缺省纹理要到进程退出阶段才析构），此时 GPU 资源已随设备销毁，
-    // 跳过删除与注销即可。
-    auto& globalObject = GlobalObject::getInstance();
-    const auto renderingThread = globalObject.getRenderingThread();
-    if (m_textureHandle.isValid() && renderingThread && renderingThread->getDevice()) {
-        renderingThread->getDevice()->deleteTexture2D(m_textureHandle);
-    }
+    // GPU 纹理删除统一经资源域出口（方案 A，替代 3190a71 的手写销毁顺序防护）：
+    // 设备存活则转发删除，引擎已关停则计数丢弃。管理器注销仍在此处判空
+    //（CPU 侧注册表，与 GPU 设备关停独立）。
+    GPUResourceDomain::current().deleteTexture2D(m_textureHandle);
     m_textureInfo->textureDataRawPtr = nullptr;
-    if (const auto textureManager = globalObject.getTextureManager()) {
+    if (const auto textureManager = GlobalObject::getInstance().getTextureManager()) {
         textureManager->removeTexture(m_uniqueID);
     }
 }

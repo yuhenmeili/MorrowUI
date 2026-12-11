@@ -34,6 +34,8 @@ public:
 
     void endFrame() override;
 
+    void releaseGpuResources() override;
+
     void terminate() override;
 
     InputEventsManagerSharedPtr getInputManager() override;

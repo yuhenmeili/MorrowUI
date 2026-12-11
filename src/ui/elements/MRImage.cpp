@@ -7,20 +7,25 @@
 #include <vector>
 
 #include "morrow/base/Transform.h"
+#include "GlobalObject.h"
+#include "TextureManager.h"
+#include "morrow/utils/Log.h"
 #include "renderer/resource/ssbo/layouts/ImageSSBOLayout.h"
 
 namespace morrow {
 namespace {
 
+/// 缺省白纹理收归 TextureManager 内建资源（引擎生命周期，关停协议阶段 2 随
+/// 管理器释放）。原先的函数级 static 是 1.5 形态 1（退出崩溃）的直接肇事者：
+/// 进程级存活、GlobalObject::destroy() 之后才析构、且是唯一强引用。
 TextureSharedPtr defaultWhiteTexture() {
-    static const TextureSharedPtr texture = [] {
-        auto result = Texture::create(ImageType::IMAGE);
-        auto pixels = std::make_shared<std::vector<unsigned char>>(4, 255);
-        result->setTextureData(pixels, 1, 1, PixelDataFormat::RGBA);
-        result->setTextureName("morrow_default_white");
-        return result;
-    }();
-    return texture;
+    const auto textureManager = GlobalObject::getInstance().getTextureManager();
+    if (!textureManager) {
+        LOG_E("MRImage: texture manager unavailable (engine already destroyed?), "
+              "default white texture skipped");
+        return nullptr;
+    }
+    return textureManager->getBuiltinWhiteTexture();
 }
 
 }  // namespace

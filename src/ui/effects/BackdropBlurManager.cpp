@@ -15,6 +15,7 @@
 #include <variant>
 
 #include "morrow/scene3d/FrameState.h"
+#include "GPUResourceDomain.h"
 #include "GlobalObject.h"
 #include "GpuTypes.h"
 #include "morrow/OrthographicCamera.h"
@@ -559,7 +560,7 @@ void BackdropBlurManager::destroy() {
     releaseChainResources();
 
     if (m_passQuadVBO.isValid()) {
-        RENDERINGTHREAD->deleteVBO(m_passQuadVBO);
+        GPUResourceDomain::current().deleteVBO(m_passQuadVBO);
         m_passQuadVBO = HwVBO{0};
         m_passQuadUploaded = false;
     }
@@ -646,7 +647,7 @@ void BackdropBlurManager::releaseChainResources() {
 
     for (auto& vbo : m_blurQuadVBOs) {
         if (vbo.isValid()) {
-            RENDERINGTHREAD->deleteVBO(vbo);
+            GPUResourceDomain::current().deleteVBO(vbo);
             vbo = HwVBO{0};
         }
     }

@@ -66,6 +66,13 @@ public:
 
     virtual bool removeChild(std::shared_ptr<Widget> widget);
 
+    /// 递归断开子树的父子引用环并清空 children（关停协议阶段 2 专用）。
+    /// 子节点经 addChild 持有父节点强引用（Widget.cpp addChild），树是一张
+    /// 引用环图，仅释放根引用不会析构整棵树；关停时由引擎在此显式断环，
+    /// 使子树自底向上析构、GPU 资源删除经资源域出口正常入队。
+    /// 运行期慎用：会直接析构整棵子树（等价于逐个 removeChild）。
+    void detachChildrenRecursive();
+
     void removeFromStage();
 
     void requestRender(std::string caller);

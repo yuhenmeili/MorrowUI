@@ -3,6 +3,7 @@
 //
 
 #include "WGLPlatform.h"
+#include "morrow/utils/Log.h"
 
 #include <algorithm>
 
@@ -62,6 +63,14 @@ void WGLPlatform::commitRenderPass(FrameStateSharedPtr frameState) {
 void WGLPlatform::endFrame() {
     RENDERINGTHREAD->present(m_wglWindow->nativeWindowHandle());
     RENDERINGTHREAD->endFrame();
+}
+
+void WGLPlatform::releaseGpuResources() {
+    // 关停协议阶段 2：窗口 GPU 资源所有者先于设备销毁释放（删除命令经资源域
+    // 出口入队，阶段 3 sync 执行）；原生窗口与上下文由 terminate()（阶段 5）拆除
+    if (m_window) {
+        m_window->releaseGpuOwners();
+    }
 }
 
 void WGLPlatform::terminate() {

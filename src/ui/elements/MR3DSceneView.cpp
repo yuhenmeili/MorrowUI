@@ -11,6 +11,7 @@
 #include <functional>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "SceneDisplayQuad.h"
 #include "morrow/utils/GlobalTools.h"
 #include "morrow/OrthographicCamera.h"
@@ -119,6 +120,12 @@ MR3DSceneView::MR3DSceneView() : UIWidget(false) {
 MR3DSceneView::~MR3DSceneView() {
     if (m_renderTarget) {
         m_renderTarget->destroy();
+    }
+    // 补齐删除出口：frameUBO 由本视图创建（Scene3DPassContext 为 POD 结构，
+    // 无析构），删除统一经资源域出口（方案 A）。
+    if (m_scene3DPassContext && m_scene3DPassContext->frameUBO.isValid()) {
+        GPUResourceDomain::current().deleteUBO(m_scene3DPassContext->frameUBO);
+        m_scene3DPassContext->frameUBO = HwUBO{0};
     }
 }
 

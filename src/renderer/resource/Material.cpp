@@ -11,7 +11,9 @@
 
 #include "EmbeddedShaders.h"
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "GpuTypes.h"
+#include "morrow/utils/Log.h"
 #include "Scene3DUBO.h"
 #include "Scene3DUBO.h"
 #include "MaterialUtil.h"
@@ -27,7 +29,13 @@ struct Material::GpuState {
     bool scene3DMaterialDirty = true;
 };
 
-Material::~Material() = default;
+Material::~Material() {
+    // 补齐删除出口：program 与 Scene3D 材质 UBO 均归本材质实例独占（句柄无
+    // 共享），删除统一经资源域出口（方案 A）。
+    GPUResourceDomain::current().deleteGPUProgram(m_shader);
+    GPUResourceDomain::current().deleteGPUProgram(m_batchShader);
+    GPUResourceDomain::current().deleteUBO(m_gpuState->scene3DMaterialUbo);
+}
 
 MaterialSharedPtr Material::create() {
     return MaterialSharedPtr(new Material());

@@ -108,6 +108,19 @@ bool Widget::removeChild(std::shared_ptr<Widget> widget) {
     return false;
 }
 
+void Widget::detachChildrenRecursive() {
+    // 先递归处理子树（孙辈持子节点强引用），再断开本层子节点指向自己的
+    // 父引用，最后清空 children —— 子树自底向上析构，~Widget 连锁触发，
+    // GPU 资源删除经资源域出口在设备存活时入队（关停协议阶段 2）。
+    for (auto& child : m_children) {
+        if (child) {
+            child->detachChildrenRecursive();
+            child->m_parent = nullptr;
+        }
+    }
+    m_children.clear();
+}
+
 int32_t Widget::getDisplayLayer() const {
     return m_displayLayer;
 }

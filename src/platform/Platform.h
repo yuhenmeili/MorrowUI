@@ -58,6 +58,15 @@ public:
     /// swap buffers / present
     virtual void endFrame() = 0;
 
+    /// 关停协议阶段 2（docs/road_map/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.3）：
+    /// 释放窗口与平台持有的 GPU 资源所有者（窗口 BatchManager / Scene2D、
+    /// PresentStage 的 RT/VBO 等），删除命令入队时渲染设备仍存活；由 ~Engine
+    /// 在阶段 3 sync 之前调用。幂等，与 terminate() 分离——terminate 在阶段 5
+    /// （设备拆除后）才拆原生窗口与图形上下文。
+    virtual void releaseGpuResources() {
+    }
+
+    /// 关停协议阶段 5：拆除原生窗口与图形上下文（渲染设备已拆除后调用）。
     virtual void terminate() = 0;
 
     virtual InputEventsManagerSharedPtr getInputManager() = 0;
