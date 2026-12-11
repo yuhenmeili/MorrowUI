@@ -355,6 +355,12 @@ RenderDeviceProxy::~RenderDeviceProxy() {
     }
     tryRecycleAll();
     releaseUnsubmittedOESCallbacks();
+    // 单线程：主线程持有上下文，排空完成后在此解绑——EGLWindow::terminate
+    // 在设备拆除之后运行、已取不到设备，eglDestroySurface 必须在此之前
+    // 完成 surface 解绑（4.1 R2）。多线程由渲染线程退出路径解除（R1/R2）
+    if (!isThreaded()) {
+        m_realDevice->makeCurrent(nullptr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,6 +1115,14 @@ void RenderDeviceProxy::runCommand() {
         readIdx = (readIdx + 1) % kRingSize;
         m_freeSlotsSem.signal();
     }
+
+    // 退出前（上下文仍 current 于本线程）：先排空待回收帧（fence 等待与
+    // 删除都是 GL 调用，无上下文时依赖驱动容忍——R1），再解除当前上下文
+    //（此后 EGLWindow::terminate 的 eglDestroySurface 在无 current surface
+    // 的状态下执行——R2）。~RenderDeviceProxy 的 tryRecycleAll 此后在空
+    // 队列上运行，不再有无上下文的 GL 调用
+    tryRecycleAll();
+    m_realDevice->makeCurrent(nullptr);
 }
 
 void RenderDeviceProxy::signalThreadToExit() {

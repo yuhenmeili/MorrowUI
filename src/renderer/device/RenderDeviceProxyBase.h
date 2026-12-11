@@ -66,6 +66,10 @@ public:
 
     bool isCreateResInBlockMode() const;
 
+    /// 多线程命令流模式开关（run 时确定）：关停路径据此选择解绑责任方
+    /// ——多线程由渲染线程退出前执行（排空后解绑），单线程由主线程直调
+    bool isThreaded() const { return m_threaded; }
+
     void waitForSignal(WaitType waitType = WaitType_Common);
 
     void signal(WaitType waitType = WaitType_Common);
