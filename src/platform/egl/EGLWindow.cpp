@@ -210,7 +210,15 @@ int32_t EGLWindow::initSurface()
 
 void EGLWindow::terminate()
 {
-    RENDERINGTHREAD->makeCurrent(nullptr);
+    // 只在渲染线程服务仍存活时解除当前上下文：关停协议阶段 5 先拆设备
+    //（GlobalObject::destroy 置空渲染线程服务）再走这里，此时解绑已由
+    // Engine 在拆设备前经设备下发（4.1 R2）——经已置空的服务取设备是
+    // 空指针解引用。~EGLWindow 在阶段 5 之后触发时同此路径
+    if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
+        if (const auto& device = renderingThread->getDevice()) {
+            device->makeCurrent(nullptr);
+        }
+    }
     if (m_eglSurface) {
         eglDestroySurface(m_platform->getContext()->eglDisplay, m_eglSurface);
         m_eglSurface = nullptr;

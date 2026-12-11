@@ -192,7 +192,16 @@ Engine::~Engine() {
     LOG_I("ENGINE_DTOR: stage4 done", liveResources, m_platform.use_count());
 
     // 阶段 5：销毁设备与上下文 → 拆除原生窗口与图形上下文 → 资源域关闭；
-    // 此后任何删除都是带计数的空操作
+    // 此后任何删除都是带计数的空操作。
+    // 拆设备前先解除当前上下文（多线程下经命令在渲染线程执行，单线程直调）：
+    // QNX 的 eglDestroySurface 不能在上下文仍 current 于（即将退出的）渲染
+    // 线程时执行，而这之后 EGLWindow::terminate 已取不到设备（4.1 R2）。
+    if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
+        if (const auto& device = renderingThread->getDevice()) {
+            device->makeCurrent(nullptr);
+            device->syncRenderThread();
+        }
+    }
     GlobalObject::getInstance().destroy();
     LOG_I("ENGINE_DTOR: stage5 device down platformCount={}", m_platform.use_count());
     if (m_platform) {
