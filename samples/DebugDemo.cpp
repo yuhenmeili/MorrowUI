@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
     bool reportJson = false;
     bool enableRequestRender = false;
     bool showOverlay = false;
+    bool multithread = false;
     uint32_t sceneDumpFrame = 0;
     std::string sceneDumpDir;
     for (int index = 1; index < argc; ++index) {
@@ -51,6 +52,8 @@ int main(int argc, char** argv) {
             enableRequestRender = true;
         } else if (std::strcmp(argv[index], "--overlay") == 0) {
             showOverlay = true;
+        } else if (std::strcmp(argv[index], "--multithread") == 0) {
+            multithread = true;
         } else if (std::strcmp(argv[index], "--frames") == 0 && index + 1 < argc) {
             maxFrames = static_cast<uint32_t>(std::strtoul(argv[++index], nullptr, 10));
         } else if (std::strcmp(argv[index], "--scene-dump-dir") == 0 && index + 1 < argc) {
@@ -62,6 +65,7 @@ int main(int argc, char** argv) {
                          "  --report-json                    print batch statistics JSON and assert batch acceptance\n"
                          "  --frames N                       stop after N frames\n"
                          "  --request-render                 on-demand rendering mode\n"
+                         "  --multithread                    render on the dedicated render thread (default off)\n"
                          "  --overlay                        start with the debug overlay visible (F3 toggles)\n"
                          "  --scene-dump-dir PATH            scene dump JSON output directory\n"
                          "  --scene-dump-frame N             write a scene dump after frame N (headless verification)\n";
@@ -73,7 +77,7 @@ int main(int argc, char** argv) {
     }
 
     EngineOptions engineOptions;
-    engineOptions.multithread = false;
+    engineOptions.multithread = multithread;
     engineOptions.enableRequestRender = enableRequestRender;
     engineOptions.maxFrames = maxFrames;
     engineOptions.debugOverlayVisible = showOverlay;
