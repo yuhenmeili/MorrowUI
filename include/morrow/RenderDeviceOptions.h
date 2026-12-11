@@ -15,10 +15,10 @@
 namespace morrow {
 
 struct RenderDeviceOptions {
-    /// CommandBuffer 单槽容量（字节）。0 = 使用引擎默认（16MB）。
+    /// CommandBuffer 单槽容量（字节）。0 = 使用引擎默认（2MB）。
     /// 常驻内存 = 容量 × 环形槽位数（当前 3）。稳态帧命令量通常远小于
-    /// 启动帧，量产可按实测峰值调小（如 1~2MB）以降低启动期分配和
-    /// 常驻内存。溢出时丢弃命令并输出 LOG_E，不会越界写。
+    /// 启动帧，量产可按关停日志的高水位汇总调小或调大。溢出时丢弃命令
+    /// 并输出 LOG_E，不会越界写。
     size_t commandBufferCapacity = 0;
 
     /// shader 二进制缓存目录；空字符串 = 跟随平台默认

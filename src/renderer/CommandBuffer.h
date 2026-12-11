@@ -28,8 +28,10 @@
 #include <cstdint>
 #include <cstring>
 #include <cassert>
+#include <algorithm>
 #include <array>
 #include <deque>
+#include <memory>
 #include <vector>
 #include <type_traits>
 #include <new>
@@ -38,12 +40,13 @@ namespace morrow {
 
 class CommandBuffer {
 public:
-    // QNX startup frames can batch a large number of resource creation and
-    // texture upload commands before the render thread drains the ring slot.
-    // 16 MB keeps the buffer fixed-size while leaving enough headroom.
-    // Production builds can shrink this via RenderDeviceOptions to reduce
-    // startup allocation and resident memory.
-    static constexpr size_t kDefaultCapacity = 16u * 1024u * 1024u;
+    // 默认每槽 2MB（3 槽共 6MB）：每条命令 32~64B，千批次量级的帧约 1MB；
+    // QNX 启动帧会在渲染线程排空环形槽前批量编码资源创建与纹理上传命令，
+    // 2MB 在该场景与常驻内存（原 16MB×3=48MB）之间取平衡。容量可经
+    // RenderDeviceOptions::commandBufferCapacity 覆盖；溢出诊断见 endFrame。
+    // 像素数据不进命令流（TextureData 只带描述与所有权），2MB 与实际用量
+    // 之间留有一个数量级余量（评估文档 4.3）。
+    static constexpr size_t kDefaultCapacity = 2u * 1024u * 1024u;
 
     // ---------------------------------------------------------------
     // Command header – 8 bytes, naturally aligned.
@@ -68,7 +71,7 @@ public:
     // Construction / assignment
     // ---------------------------------------------------------------
     explicit CommandBuffer(size_t capacity = kDefaultCapacity)
-        : m_buffer(capacity), m_size(0) {
+        : m_buffer(new uint8_t[capacity]), m_capacity(capacity), m_size(0) {
         m_cleanups.reserve(64);
     }
     CommandBuffer(const CommandBuffer&) = delete;
@@ -133,11 +136,14 @@ public:
     // ---------------------------------------------------------------
     // Iteration helpers
     // ---------------------------------------------------------------
-    uint8_t*       mutable_data() noexcept { return m_buffer.data(); }
-    const uint8_t* data()   const noexcept { return m_buffer.data(); }
+    uint8_t*       mutable_data() noexcept { return m_buffer.get(); }
+    const uint8_t* data()   const noexcept { return m_buffer.get(); }
     size_t         size()   const noexcept { return m_size; }
     bool           empty()  const noexcept { return m_size == 0; }
-    size_t         capacity() const noexcept { return m_buffer.size(); }
+    size_t         capacity() const noexcept { return m_capacity; }
+    /// 本缓冲历史峰值用量（字节数，跨 clear 保留）：固定容量缓冲的峰值诊断
+    ///（不变量 13），关停时汇总输出。
+    size_t         highWaterMark() const noexcept { return m_highWaterMark; }
 
     /// 本帧是否有命令因容量不足被丢弃（Release 安全降级路径）。
     bool   overflowed() const noexcept { return m_overflowed; }
@@ -160,7 +166,7 @@ private:
     // ---------------------------------------------------------------
     uint8_t* alloc(uint32_t type, size_t payloadSize) {
         const size_t stride = strideOf(payloadSize);
-        if (m_size + stride > m_buffer.size()) {
+        if (m_size + stride > m_capacity) {
             assert(false &&
                    "CommandBuffer overflow: increase capacity via "
                    "EngineOptions::deviceOptions.commandBufferCapacity");
@@ -172,11 +178,12 @@ private:
             }
             return payloadSize ? overflowSlot() : m_scratch;
         }
-        uint8_t* base = m_buffer.data() + m_size;
+        uint8_t* base = m_buffer.get() + m_size;
         auto* h       = reinterpret_cast<CmdHeader*>(base);
         h->type        = type;
         h->payloadSize = static_cast<uint32_t>(payloadSize);
         m_size        += stride;
+        m_highWaterMark = std::max(m_highWaterMark, m_size);
         return base + payloadOffset();    // pointer to payload area
     }
 
@@ -191,8 +198,13 @@ private:
 
     struct Cleanup { void* ptr; void (*dtor)(void*); };
 
-    std::vector<uint8_t>  m_buffer;
+    // unique_ptr + new[] 默认初始化：不预先触碰页面，构造期零清零开销
+    //（vector 值初始化会在构造时 memset 整个缓冲，16MB 时实测 12~16ms）。
+    // 执行端只读取 [0, size) 内已写入区域，未触碰页面的内容不会被读取
+    std::unique_ptr<uint8_t[]> m_buffer;
+    size_t                m_capacity;
     size_t                m_size;
+    size_t                m_highWaterMark = 0;
     std::vector<Cleanup>  m_cleanups;
     std::deque<OverflowSlot> m_overflowSlots;
     bool                  m_overflowed = false;

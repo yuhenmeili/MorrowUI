@@ -343,6 +343,16 @@ RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, bool returnResI
 
 RenderDeviceProxy::~RenderDeviceProxy() {
     stopRenderThread();
+    // 固定容量缓冲的峰值诊断（不变量 13）：汇总各环形槽的高水位，
+    // 为容量配置（RenderDeviceOptions::commandBufferCapacity）提供实测依据
+    {
+        size_t peak = 0;
+        for (uint32_t i = 0; i < kRingSize; ++i)
+            peak = std::max(peak, m_commandBuffers[i].highWaterMark());
+        const size_t capacity = m_commandBuffers[0].capacity();
+        LOG_I("CommandBuffer high-water summary: capacity={}x{} slots, peak={} ({}%)",
+              capacity, kRingSize, peak, capacity ? (peak * 100 / capacity) : 0);
+    }
     tryRecycleAll();
     releaseUnsubmittedOESCallbacks();
 }
