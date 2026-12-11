@@ -9,6 +9,7 @@
 #include <chrono>
 
 #include "math/MathUtils.h"
+#include "ThreadName.h"
 #include "morrow/utils/Log.h"
 
 namespace morrow {
@@ -91,6 +92,7 @@ void QNXInputProvider::startEventThread() {
 }
 
 void QNXInputProvider::eventThreadLoop() {
+    SetCurrentThreadName("morrow-input");
     // 采集线程是唯一的 screen_get_event 调用者。screen context 支持跨线程使用
     // （事件获取与属性设置为独立 IPC 往返，Qt QPA 同款）；主线程的
     // screen_set_window_property 等调用不受影响。窗口偏移在 startEventThread

@@ -85,7 +85,7 @@ public:
     void Shutdown();
 
 private:
-    void WorkerLoop();
+    void WorkerLoop(int index);
 
     static Result ExecuteTask(const Task& task);
 

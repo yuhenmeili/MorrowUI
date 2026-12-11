@@ -32,6 +32,7 @@
 #include "RenderDevice.h"
 #include "RenderDeviceProxyBase.h"
 #include "ShaderReflection.h"
+#include "ThreadName.h"
 
 namespace morrow {
 // ---------------------------------------------------------------------------
@@ -1090,6 +1091,7 @@ void RenderDeviceProxy::releaseUnsubmittedOESCallbacks() {
 // ---------------------------------------------------------------------------
 
 void RenderDeviceProxy::runCommand() {
+    SetCurrentThreadName("morrow-render");
     LOG_I("start multithreaded render (ring-buffer, kRingSize={})", kRingSize);
 
     uint32_t readIdx = 0;

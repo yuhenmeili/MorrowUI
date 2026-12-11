@@ -6,11 +6,13 @@
 
 #include <cstring>
 #include <exception>
+#include <string>
 #include <unordered_map>
 
 #include "stb_truetype.h"
 #include "DynamicFont.h"
 #include "FontUtils.h"
+#include "ThreadName.h"
 #include "morrow/utils/Log.h"
 
 namespace morrow {
@@ -65,7 +67,7 @@ bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
 
 GlyphWorker::GlyphWorker(int threadCount) {
     for (int i = 0; i < threadCount; ++i) {
-        m_threads.emplace_back(&GlyphWorker::WorkerLoop, this);
+        m_threads.emplace_back([this, i] { WorkerLoop(i); });
     }
 }
 
@@ -122,7 +124,9 @@ void GlyphWorker::Shutdown() {
     m_results.clear();
 }
 
-void GlyphWorker::WorkerLoop() {
+void GlyphWorker::WorkerLoop(int index) {
+    const std::string threadName = "morrow-glyph" + std::to_string(index);
+    SetCurrentThreadName(threadName.c_str());
     // 每线程一份 stbtt_fontinfo 缓存（键 = 字体字节地址）与 EDT 暂存工作区。
     // 必须是 WorkerLoop 的栈上对象而非 thread_local：MinGW GCC 13.1（posix
     // 模型）在同线程多个带析构 thread_local 的退出析构上崩溃（堆损坏，
