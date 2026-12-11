@@ -309,7 +309,8 @@ DTO、SSBO 布局、反射、平台编排），经公共头 include 链被被动
 | `utils/Singleton.h` | `utils/GlobalTools.h` | 若仅实现用则迁回 |
 
 **保留**（公共签名的一部分或独立产品面）：`DriverEnums.h`、`GpuTypes.h`
-（Hw 句柄 + GraphicsPipelineState + TextureData）、`ResourceHandle.h`、
+（GraphicsPipelineState + TextureData；Hw 句柄与 `ResourceHandle.h` 已随 5.7
+收敛迁回 `src/renderer/`）、
 `RenderDeviceOptions.h`（部署调优 POD）、`GlobalDefine.h`、`utils/{Log,
 GlobalTools}`、`math/`（morrow_math 目标）、`base/TouchEvent.h`、相机三头、
 全部 elements/layout/controllers/effects/helpers、材质/纹理/字体/图集、
@@ -361,7 +362,10 @@ M3 升级后孤儿滞留公共面即失败。
 
 按 §3.2 表逐项执行，原则：
 
-- 公共头只允许出现 `DriverEnums.h` 的自研枚举与 `Hw*` 句柄；
+- 公共头不得出现 `Hw*` 句柄（2026-12-12 修订：句柄公共出口已收敛——
+  Material/Texture 句柄进 pimpl，`ResourceHandle.h` 迁回实现层，program/RT
+  转交经引擎内部入口 `MaterialInternal` / `TextureInternal` 与设备侧 RT 栈；
+  此前"只允许出现自研枚举与 Hw* 句柄"的许可随之废止）；
 - GL 常量/枚举映射（`OpenglUtils` 职责）全部下沉到对应 .cpp；
 - `DriverEnums.h` 新增 `enum class SamplerWrap : uint8_t`（替代
   `GL_CLAMP_TO_EDGE` 等）；
@@ -672,7 +676,8 @@ include 路径兼容；`FontManager`/字体 pimpl 切断 stb 传递若牵扯较�
 3. **GpuTypes 拆分修订**（按评审：公开只留 TextureData）：公开 GpuTypes.h 保留
    `TextureData` + `VBOData`/`VertexAttribute`（GLTF 公共数据模型依赖）；
    `GraphicsPipelineState`/UBOData/SSBOData 进入 `src/renderer/GpuTypesInternal.h`；
-   Hw 句柄（ResourceHandle.h）保留公共（Material/Texture 签名一部分）。
+   Hw 句柄原计划保留公共（Material/Texture 签名一部分）；2026-12-12 按评估文档
+   5.7 反向收敛：句柄迁回实现层，公共签名不含句柄（0.x 破坏性变更随 minor）。
 4. **保留公共偏差**：ObjectRegistry/GLTFTypes/BatchStatistics（见 §5.4.3）；
    utils/{Log,GlobalTools,Singleton} 随 morrow_utils 交付。
 5. **门禁**：M3 升级完成——`cmake/CheckPublicApiSurface.cmake`（入口白名单

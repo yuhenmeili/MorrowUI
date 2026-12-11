@@ -644,12 +644,19 @@ GPU 资源由对应的高层对象或专用管理器直接持有：
 | RenderTarget | OffscreenRenderTarget |
 
 对象通过 `RenderDevice` 接口创建、更新、绑定和删除 GPU 资源。接口以整数句柄
-（`Hw*`，`ResourceHandle.h`）为不透明身份，GL 后端在图形上下文线程用
-`ResourceRegistry` 维护句柄 → 本地对象映射。
+（`Hw*`，实现层的 `src/renderer/ResourceHandle.h`）为不透明身份，GL 后端在
+图形上下文线程用 `ResourceRegistry` 维护句柄 → 本地对象映射；句柄类型不进
+公共面（M1 门禁含 `Hw*` 禁用词），引擎内部转交点为 `MaterialInternal` /
+`TextureInternal`（评估文档 5.7）。
 
 资源生命周期保持显式：`ResourceRegistry` 只是后端内部的句柄映射表，不承担
 跨模块资源状态中心的职责，公共资源对象不暴露句柄语义，也不建立第二套资源
 身份和状态。
+
+RenderTarget 绑定是栈式作用域：`bindRenderTarget` 压入 {上一级 RT，绑定前
+viewport}，`unbindRenderTarget` 先做 MSAA resolve 再弹出并按层恢复（栈空
+等价回默认帧缓冲）；bind / unbind 须成对，代理在帧末自检栈空、未配对则
+回卷默认帧缓冲。离屏 RT 创建期间的完整性检查恢复栈顶而非固定回 FBO 0。
 
 ### 8.2 Texture
 

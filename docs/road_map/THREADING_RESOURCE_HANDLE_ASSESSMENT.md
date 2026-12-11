@@ -1,6 +1,8 @@
 # 多线程数据交互与资源句柄映射评估（对标 Filament / Godot）
 
-> **状态**：评估结论 + 建议清单，待评审；本文不改动任何代码。
+> **状态**：建议路线已实施（2026-12-12，dev 分支逐项提交 47da596…2cad321；
+> 各项状态见第 8 节，落地摘录见下方"实施记录"）。QNX 目标板验证（0' 阶段 5、
+> 4.5 帧深度跟手性、镜像模式 RT 栈）仍待上板。
 > **日期**：2026-12-11。初版基线 `dev` @ `3ac99a8`；**同日复核修订**，复核基线 `dev` @ `759f0c3`
 > （已含 `444416d` "GPUResourceDomain 单一出口 + 显式关停协议"，以及 `b851ac7`~`70f0000` 的字形图集
 > R8 分页 / 脏矩形上传 / 工线程异步生成）。复核之后又合入 `ee38afa`~`d898dd6`（字体特效、uniform
@@ -23,6 +25,25 @@
 
 ---
 
+## 0a. 实施记录（2026-12-12）
+
+| 项 | 提交 | 落地摘要 |
+|---|---|---|
+| 0（4.1 R3） | `47da596` | 工线程 t_fonts / EDT 工作区改 WorkerLoop 栈上对象；`encodeGlyphSdf` 增加 `EdtWorkspace&` 入口 |
+| 0'（4.1 R2） | `21dfd6d`+`1f58aa5` | 阶段 5 解绑/排空责任方重排：多线程渲染线程退出路径先排空后解绑，单线程代理析构排空后解绑；EGLWindow::terminate 判空 |
+| 2（第 7 节） | `1fd35f5` | 直绑纹理后同步单元缓存；GLStateCache 增加 activeTextureUnit 追踪 |
+| 3（4.4-1/2/5） | `288783e` | m_quit 原子量；checkSSBOSupport / reflectSSBOBlock 溢出保护；syncRenderThread 返回 bool，阶段 3 失败跳过阶段 4 审计（R4）；~CommandBuffer 调 clear() |
+| 5（4.3） | `44bf5f8` | 默认 2MB×3 槽（决策点 1 取高端，QNX 启动帧留余量）；unique_ptr 不清零分配；高水位关停汇总 |
+| 8（4.1 R1） | `1f58aa5` | 待回收帧排空移入渲染线程退出路径（实测排空 queue=3、主线程析构 queue=0） |
+| 9（4.5） | `9d30a96` | RenderDeviceOptions::maxFramesAhead（默认 1），上板量跟手性 |
+| 10 | `0b4ee3f`/`f94ca94`/`a618c65`/`6435681`/`c8e5dd9` | 线程命名（morrow-render/glyph/gltf/input）；格式查询渲染线程真实查询+缓存；GLTF 可 join 并阶段 2 汇合；删 RingBuffer/Thread/ShaderReflection/无调用方接口（-834 行）；DebugDemo --multithread、probes 入 CMake、审计断言 Debug 构建默认开启 |
+| 11（5.7） | `f008a60`/`d2b50de`/`2cad321` | Material 句柄进 pimpl + MaterialInternal；Texture 同型 + TextureInternal；设备侧 RT 栈替代 FrameState::screenRenderTarget；ResourceHandle.h 迁回实现层；M1 门禁加 Hw* 禁用词 |
+
+未立项：6（ResourceRegistry 槽位复用 + generation）——决策点 3 维持"先在目标板
+观察句柄增长速度再定"。决策点 4 / 5 已落地（10 批次内）。
+
+---
+
 ## 0. 结论速览
 
 | 问题 | 结论 |
@@ -38,20 +59,20 @@
 | 4.1 关停顺序（P0） | ✅ 已修复 | `444416d` 五阶段协议；残余 R1~R4 见 4.1 |
 | 4.2 字形图集整图上传（P1） | ✅ 已修复 | T-1 于 2026-12-10 实施（`b851ac7`、`fbb4c14`） |
 | 4.3 命令缓冲默认容量（P1） | 未改 | 代码未变 |
-| 4.4-1 `m_quit` 普通 `bool` | 未改 | — |
-| 4.4-2 同步往返溢出保护 | 部分 | `syncRenderThread` 有（原有，关停协议阶段 3 依赖它），另两处仍无 |
-| 4.4-3 多线程下格式查询恒真 | 未改 | — |
-| 4.4-4 GLTF 线程 detached | 未改 | — |
-| 4.4-5 `CommandBuffer` 析构不调 `clear()` | 未改 | — |
+| 4.4-1 `m_quit` 普通 `bool` | ✅ 已修复 | `std::atomic<bool>`（`288783e`） |
+| 4.4-2 同步往返溢出保护 | ✅ 已修复 | `checkSSBOSupport` 补齐（`288783e`）；`reflectSSBOBlock` 无调用方随遗留清理删除（`6435681`） |
+| 4.4-3 多线程下格式查询恒真 | ✅ 已修复 | 命令到渲染线程真实查询 + 缓存（`f94ca94`） |
+| 4.4-4 GLTF 线程 detached | ✅ 已修复 | 登记 + 阶段 2 joinPending（`a618c65`） |
+| 4.4-5 `CommandBuffer` 析构不调 `clear()` | ✅ 已修复 | `~CommandBuffer { clear(); }`（`288783e`） |
 | 4.4-6 SSBO 没有删除路径 | ✅ 已修复 | 设备接口补 `deleteUBO` / `deleteSSBO` 及对应命令；另补齐 Material、UniformBuffer 等 6 处"只建不删" |
-| 4.4-7 线程命名 / 优先级 | 未改 | 新增的字形工线程同样没有 |
+| 4.4-7 线程命名 / 优先级 | 部分 | 命名已落（morrow-render/glyph/gltf/input，`0b4ee3f`）；QNX 分区优先级按车机需求另行配置 |
 | 4.4-8 遗留代码 | 部分 | `DynamicFont::UploadBitmapToTexture` 已随字体重构删除；其余仍在 |
-| 4.5 帧深度配置化 | 未改 | — |
+| 4.5 帧深度配置化 | ✅ 已修复 | `maxFramesAhead` 默认 1（`9d30a96`） |
 | 5.3-4 关停无法审计 | ✅ 已修复 | 阶段 4 审计 + `~ResourceRegistry` 兜底报告 |
-| 5.3-1~3 槽位复用 / 失效检测 / generation 宏 | 未改 | 与既定决策的关系见 5.4 |
-| 5.7 句柄的公共出口（Material 程序句柄 / FrameState RT 句柄） | 未改，方案已定 | 设备侧 RT 栈、Texture 与门禁同批、随 minor 直接删，见 5.7 |
-| 7 状态缓存纹理单元不同步 | 未改 | 直绑路径代码未变；HEAD 上未重测 |
-| 附带：无头验收只覆盖单线程 | 部分 | 两个探针为多线程；4 个 demo 仍写死单线程 |
+| 5.3-1~3 槽位复用 / 失效检测 / generation 宏 | 未改 | 维持"未立项、待目标板观察"（决策点 3） |
+| 5.7 句柄的公共出口（Material 程序句柄 / FrameState RT 句柄） | ✅ 已修复 | `f008a60`/`d2b50de`/`2cad321`；M1 门禁含 Hw* 禁用词 |
+| 7 状态缓存纹理单元不同步 | ✅ 已修复 | 直绑点缓存同步 + activeTextureUnit 追踪（`1fd35f5`） |
+| 附带：无头验收只覆盖单线程 | ✅ 已修复 | DebugDemo `--multithread` + probes 入 CMake（`c8e5dd9`） |
 
 问题分级：
 
@@ -680,19 +701,19 @@ useTexture2D index=0 handle=1 cache=1 -> HIT(skip bind)                        �
 
 | 序 | 项 | 优先级 | 状态（`759f0c3`） | 验收 |
 |---|---|---|---|---|
-| 0 | **字形工线程去掉带析构的 `thread_local`**（4.1 R3） | **P0** | 未做 | 默认配置、带文字、多线程与单线程各跑 `--frames N`，五阶段日志齐全，退出码 0 |
-| 0' | **核实并修 QNX 阶段 5 `terminate()`**（4.1 R2） | **P0** | 未做、未验证 | QNX 上正常退出；`eglDestroySurface` 之前上下文已释放 |
+| 0 | **字形工线程去掉带析构的 `thread_local`**（4.1 R3） | **P0** | ✅ `47da596`（本机工具链 GCC 15.2 无此 bug，无崩溃复现；改动不依赖 thread_local 析构，验证为无回归） | 默认配置、带文字、多线程与单线程各跑 `--frames N`，五阶段日志齐全，退出码 0 |
+| 0' | **核实并修 QNX 阶段 5 `terminate()`**（4.1 R2） | **P0** | ✅ `21dfd6d`+`1f58aa5`；桌面侧验证通过，上板验收待做 | QNX 上正常退出；`eglDestroySurface` 之前上下文已释放 |
 | 1 | 关停止血：`terminate()` 先 `syncRenderThread()` | P0 | ✅ 由 `444416d` 协议取代（`render()` 末尾不再 `terminate`） | gdb 确认 `present` 先于 `WGLWindow::terminate`【实测·复核通过】 |
-| 2 | 状态缓存同步（第 7 节） | P0（正确性） | 未做 | 附录 B 的缓存探针轨迹不再出现 `HIT` 与真实绑定不一致 |
-| 3 | `m_quit` 改原子量；同步往返补溢出保护（含 R4）；`~CommandBuffer` 调 `clear()` | P2 | 未做 | 现有验收 |
+| 2 | 状态缓存同步（第 7 节） | P0（正确性） | ✅ `1fd35f5`（附录 B 的 gdb 轨迹探针未复建，以直绑点缓存同步 + demo 冒烟验收） | 附录 B 的缓存探针轨迹不再出现 `HIT` 与真实绑定不一致 |
+| 3 | `m_quit` 改原子量；同步往返补溢出保护（含 R4）；`~CommandBuffer` 调 `clear()` | P2 | ✅ `288783e`（reflectSSBOBlock 无调用方，随 10 批次删除，保护仅存于 checkSSBOSupport） | 现有验收 |
 | 4 | 字形图集脏矩形上传（T-1） | P1 | ✅ `b851ac7`、`fbb4c14` | 20 Label 场景上传量从 40MiB 降到 1MiB 以内【实测·复核通过】 |
-| 5 | 命令缓冲：默认 1~2MB + 不清零分配 + 高水位统计（S-3 增量） | P1 | 未做 | 默认配置启动少 12~16 ms；常驻从 48MB 降到 3~6MB；溢出诊断不回退 |
+| 5 | 命令缓冲：默认 1~2MB + 不清零分配 + 高水位统计（S-3 增量） | P1 | ✅ `44bf5f8`（默认 2MB×3 槽） | 默认配置启动少 12~16 ms；常驻从 48MB 降到 3~6MB；溢出诊断不回退 |
 | 6 | `ResourceRegistry` 槽位复用 + generation（5.4） | P2 | 未做；退出审计部分已随 `444416d` 落地 | 创建/销毁 10 万次后表长有界；使用失效句柄有日志 |
 | 7 | 关停协议：五阶段 + 审计 | P1 | ✅ `444416d` | 关停审计为 0【实测·复核通过】；"降设备对 Platform 的引用"不再需要 |
-| 8 | 阶段 5 前在渲染线程排空待回收帧（4.1 R1） | P2 | 未做 | 轨迹中不再出现主线程无上下文的 fence 调用 |
-| 9 | 帧深度配置化，默认领先 1 帧（4.5） | P2 | 未做 | 目标板拖动跟手性对比 |
-| 10 | 验收补多线程模式（探针纳入 CMake）；线程命名；`isTextureFormatSupported` 启动期缓存；GLTF 线程可 join；删遗留代码；审计断言接入测试构建 | P2 | 未做 | — |
-| 11 | 句柄公共出口收敛：Material 搬家、Texture 与 M1 门禁、设备侧 RT 栈（5.7） | P2 | 未做，方案已定 | 公共闭包零 `Hw` 类型，门禁通过；非镜像 demo 改前改后截图像素一致；镜像上板确认 |
+| 8 | 阶段 5 前在渲染线程排空待回收帧（4.1 R1） | P2 | ✅ `1f58aa5`（实测渲染线程退出排空 queue=3、主线程析构 queue=0） | 轨迹中不再出现主线程无上下文的 fence 调用 |
+| 9 | 帧深度配置化，默认领先 1 帧（4.5） | P2 | ✅ `9d30a96`（maxFramesAhead，默认 1；跟手性上板对比待做） | 目标板拖动跟手性对比 |
+| 10 | 验收补多线程模式（探针纳入 CMake）；线程命名；`isTextureFormatSupported` 启动期缓存；GLTF 线程可 join；删遗留代码；审计断言接入测试构建 | P2 | ✅ `0b4ee3f`/`f94ca94`/`a618c65`/`6435681`/`c8e5dd9` | — |
+| 11 | 句柄公共出口收敛：Material 搬家、Texture 与 M1 门禁、设备侧 RT 栈（5.7） | P2 | ✅ `f008a60`/`d2b50de`/`2cad321`（公共闭包零 Hw 类型，门禁通过；镜像模式上板确认待做） | 公共闭包零 `Hw` 类型，门禁通过；非镜像 demo 改前改后截图像素一致；镜像上板确认 |
 
 0 是 1、7 的验收在开发机默认配置下能够成立的前提；0、0'、2、3 相互独立，可以先行；6 是否立项见 5.4，
 建议排在 11 之后（理由见 5.4）；5、8、9、11 与关停无关，可并行。
@@ -711,14 +732,18 @@ useTexture2D index=0 handle=1 cache=1 -> HIT(skip bind)                        �
 
 仍待评审：
 
-1. `commandBufferCapacity` 的默认值取多少（1MB 还是 2MB）？是否接受"不清零分配"改变溢出时的
-   内存内容（溢出路径本就不读取未写入区域）？
-2. 帧深度默认 1 还是保持 2？
+1. ~~`commandBufferCapacity` 的默认值取多少（1MB 还是 2MB）？~~ **已决（2026-12-12）**：
+   默认 2MB×3 槽（6MB 常驻，验收区间高端，QNX 启动帧留余量）；不清零分配已实施
+   （溢出路径不读未写入区域），`44bf5f8`。
+2. ~~帧深度默认 1 还是保持 2？~~ **已决（2026-12-12）**：`maxFramesAhead` 默认 1（`9d30a96`）；
+   跟手性对比待目标板实测。
 3. `ResourceRegistry` 的槽位复用 + generation 是否立项？在"句柄 ID 单调不复用"的既定前提下已没有
-   必须做的故障模式，建议先量目标板上的句柄增长速度再定（5.4）。
-4. 无头验收是否增加一轮多线程模式（需要给 DebugDemo 加开关，当前写死单线程）？是否把
-   `probes/` 纳入 CMake 目标？
-5. `MORROW_RESOURCE_AUDIT_ASSERT` 是否接入测试构建（沿用生命周期提案决策点 2）？
+   必须做的故障模式，建议先量目标板上的句柄增长速度再定（5.4）。**未立项，维持观察**。
+4. ~~无头验收是否增加一轮多线程模式（需要给 DebugDemo 加开关，当前写死单线程）？是否把
+   `probes/` 纳入 CMake 目标？~~ **已决（2026-12-12）**：DebugDemo `--multithread` 开关 +
+   probes 纳入 CMake（`c8e5dd9`）。
+5. ~~`MORROW_RESOURCE_AUDIT_ASSERT` 是否接入测试构建？~~ **已决（2026-12-12）**：
+   Debug 构建默认开启（显式缓存值优先），Release 系保持关闭（`c8e5dd9`）。
 
 ---
 

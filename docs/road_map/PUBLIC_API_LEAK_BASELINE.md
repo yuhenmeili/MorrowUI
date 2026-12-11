@@ -37,8 +37,10 @@ Phase 1 完成后重跑同命令（`API_GATE_FATAL=ON`），预期：闭包中�
 
 ## 已知非问题
 
-- 闭包含 `morow` 自研枚举/句柄头（`DriverEnums.h`、`GpuTypes.h`、`ResourceHandle.h`
-  等），设计上无 GL 依赖，扫描零命中；
+- 闭包含 `morow` 自研枚举头（`DriverEnums.h`、`GpuTypes.h` 等），设计上无 GL 依赖，
+  扫描零命中。`ResourceHandle.h` 已于 2026-12-12 随句柄公共出口收敛（评估文档 5.7）
+  迁回 `src/renderer/`，公共闭包不再含句柄类型，M1 门禁新增
+  `Hw(Texture2D|VBO|UBO|SSBO|GPUProgram|RenderTarget)` 禁用词防回归；
 - `RenderDeviceOptions.h`/`ShaderBinaryCache.h` 的命中均为注释文本，不构成编译期
   泄漏，但公共面不命名 GL API，Phase 1 一并改写（`RenderDeviceOptions.h`）；
   `ShaderBinaryCache.h` 属内部头，Phase 1 后退出闭包，不改。

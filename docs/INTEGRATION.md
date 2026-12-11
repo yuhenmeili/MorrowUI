@@ -43,7 +43,7 @@ target_link_libraries(your_app PRIVATE morrow)
 | 引擎入口 | `Engine.h`、`Window.h`、`WindowEvents.h`、`EngineEvents.h`、`WindowInfo.h`、`FontInfo.h`、`RenderDeviceOptions.h`、`version.h` | 生命周期、窗口配置（`WindowInfo`）、目标帧率（`EngineOptions::targetFPS` / `setFPS`，缺省不限帧）、窗口门面（`Engine::getWindow()` / `getWindow(displayId)` → `Window`：清屏色/剪贴板/光标/帧尺寸/显隐/各窗口事件/`scene2D()`/重建原生窗口 `recreate`）、字体注册（`FontInfo` + `Engine::addFonts`）、背景模糊运行时开关与刷新统计（`getBackdropBlurStats` / `invalidateBackdropBlur`）、帧缓冲导出（`dumpFrameBuffer`）、帧事件（`onFrameBegin` / `onBeforePresent` / `onFrameEnd`）、原始键盘与帧尺寸事件（EngineEvents 仅转播主窗口） |
 | UI 树与控件 | `base/UIWidget.h`、`base/Scene2D.h`、`base/{Transform,Interaction,Shadow,TouchEvent}.h`、`elements/MR*.h`、`layout/*.h`、`controllers/OrbitController.h`、`helpers/Tween.h` | 全部 MR* 控件、布局容器、Tween 动画；UI 挂载经 `Window::scene2D()`（`engine->getWindow()`） |
 | 事件 | `base/EventDispatcher.h`、`core/Observable.h` | 事件分发与可观察对象 |
-| 资源 | `Texture.h`、`Material.h`、`DriverEnums.h`、`ResourceHandle.h`、`StaticAtlasManager.h`、`atlas/TextureAtlas.h` | 纹理加载/内存构造/更新、材质参数、自研枚举与 Hw 句柄 |
+| 资源 | `Texture.h`、`Material.h`、`DriverEnums.h`、`StaticAtlasManager.h`、`atlas/TextureAtlas.h` | 纹理加载/内存构造/更新、材质参数、自研枚举（GPU 句柄不进公共面，见 §5 迁移表与 ARCHITECTURE.md §8.1） |
 | 相机与 3D | `Camera.h`、`PerspectiveCamera.h`、`OrthographicCamera.h`、`OrbitCamera.h`、`elements/MR3DSceneView.h`、`helpers/Scene3DAsyncLoader.h`、`scene3d/{FrameState,IBLPrecompute}.h`、`GLTFTypes.h` | 3D 场景视图、异步加载、IBL 预计算、GLTF 公共数据模型 |
 | 文本 | `elements/{MRLabel,MRRichTextLabel,MRTextEdit,MRLineEdit}.h` | 文字面 = 控件 + 字体名参数；字体加载管理为引擎内部能力 |
 | 诊断（Tier B） | `BatchStatistics.h` | 批统计；运行期场景 dump 经 `Engine::writeSceneDump` / `requestSceneDump`（`EngineOptions::sceneDumpDirectory` / `sceneDumpTriggerEnabled` 默认开启，QNX 现场免重启 touch 触发文件，不占用信号） |
@@ -126,6 +126,7 @@ material->setFloat("u_alpha", 0.8f);
 | `glfwSetClipboardString` 等剪贴板直调 | `engine->getWindow()->setClipboardText(...)` / `->clipboardText()` |
 | `Window::getSurface()` 强转 `GLFWwindow*`/`EGLSurface` | 已删除；原生能力经窗口门面补位（帧尺寸/剪贴板/光标形状），无句柄回吐 |
 | `Material::setShaderFromMemory(name, vert, frag)` | 已删除；`Material::setShader(具名)` + 参数接口（§3） |
+| `Material::getShader()` / `getBatchShader()`、`apply(shader)` / `bindScene3DMaterialUBO(shader)` 的句柄参数、`FrameState::screenRenderTarget` | 已删除（0.x 破坏性变更随 minor）：program / RT 句柄是引擎内部能力，无公共替代；引擎内部经 `MaterialInternal` / `TextureInternal` / 设备侧 RT 栈转交 |
 | 废弃 `Shader` 类（`GLuint m_ID`） | 已删除；同上 |
 | `FontManager`/`FontGlyph` 直接操作 | `Engine::addFonts(std::vector<FontInfo>)` + 控件字体名参数 |
 | `GpuTypes.h`（`TextureData`/`VBOData`/`VertexAttribute`） | `VertexAttribute`/`VertexAttributeType` → `morrow/DriverEnums.h`；其余内部化 |
