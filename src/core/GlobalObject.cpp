@@ -13,9 +13,14 @@ namespace morrow
 {
 void GlobalObject::destroyResources()
 {
-    // 关停协议阶段 2（~Engine 调用）：先释放背景模糊链的 RT/VBO（仍需要
-    // 存活的渲染设备），再释放字体（SDF 字形图集纹理）与纹理管理器
-    //（含内建缺省白纹理）。删除命令此时入队，由阶段 3 的 sync 执行。
+    // 关停协议阶段 2（~Engine 调用）：字形工线程必须最先停止（置停止标志 →
+    // 通知 → join），在途结果废弃——工线程不引用 DynamicFont 与渲染设备，
+    // join 后拆除字体与页纹理才是安全的。随后释放背景模糊链的 RT/VBO
+    //（仍需要存活的渲染设备）与纹理管理器（含内建缺省白纹理）。
+    // 删除命令此时入队，由阶段 3 的 sync 执行。
+    if (m_fontManager) {
+        m_fontManager->shutdown();
+    }
     BackdropBlurManager::getInstance().destroy();
     m_fontManager.reset();
     m_textureManager.reset();

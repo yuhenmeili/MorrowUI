@@ -4,6 +4,7 @@
 #include <unordered_map>
 
 #include "DynamicFont.h"
+#include "GlyphWorker.h"
 #include "morrow/Engine.h"
 #include "FontManager.h"
 #include "GlobalObject.h"
@@ -43,6 +44,10 @@ struct FontManager::Impl {
     std::unordered_map<std::string, DynamicFontSharedPtr> m_fontFamilies;
     // 按文件路径去重：同一路径（即使别名不同）复用同一份字体数据与图集。
     std::unordered_map<std::string, DynamicFontSharedPtr> m_fontsByPath;
+    // 按字体 id 索引：工线程结果按 id 路由（id 不复用，迟到结果查不到即丢弃）。
+    std::unordered_map<uint32_t, DynamicFontSharedPtr> m_fontsById;
+
+    std::unique_ptr<GlyphWorker> m_worker;
 
     bool m_defaultFontEnabled = true;
     bool m_preloadStarted = false;
@@ -68,6 +73,7 @@ struct FontManager::Impl {
         }
         font->SetAntialiasingQuality(2);
         font->SetCharacterSpacing(0.5f);
+        font->SetAsyncGeneration(m_worker != nullptr);
         return font;
     }
 
@@ -90,6 +96,7 @@ struct FontManager::Impl {
                     LOG_E("load font {} error", info.path);
                     continue;
                 }
+                m_fontsById[dynamicFont->GetFontId()] = dynamicFont;
                 m_fontFamilies[info.name] = std::move(dynamicFont);
                 m_fontsByPath[info.path] = m_fontFamilies[info.name];
             } else {
@@ -116,10 +123,100 @@ struct FontManager::Impl {
 
 FontManager::FontManager() : m_impl(std::make_unique<Impl>()) {}
 
-FontManager::~FontManager() = default;
+FontManager::~FontManager() {
+    // 防御性关停：正常路径由 GlobalObject::destroyResources() 先行 shutdown
+    shutdown();
+}
 
 void FontManager::setDefaultFontEnabled(bool enabled) {
     m_impl->m_defaultFontEnabled = enabled;
+}
+
+void FontManager::setGlyphWorkerThreads(int count) {
+    if (m_impl->m_worker || count <= 0) {
+        return; // 只配置一次；<=0 保持同步模式（不创建工线程）
+    }
+    m_impl->m_worker = std::make_unique<GlyphWorker>(count);
+    LOG_I("glyph worker threads: {}", count);
+}
+
+void FontManager::setGlyphWakeCallback(std::function<void()> callback) {
+    if (m_impl->m_worker) {
+        m_impl->m_worker->SetWakeCallback(std::move(callback));
+    }
+}
+
+void FontManager::applyAsyncResults() {
+    if (!m_impl->m_worker) {
+        return;
+    }
+    std::vector<GlyphWorker::Result> results;
+    m_impl->m_worker->CollectResults(results);
+    if (results.empty()) {
+        return;
+    }
+    // 有结果落盘的字体各递增一次就绪代次（Ready 与 Failed 都要通知，
+    // Label 的等待列表据此扫描）
+    std::vector<uint32_t> notified;
+    for (const auto& result : results) {
+        const auto it = m_impl->m_fontsById.find(result.fontId);
+        if (it == m_impl->m_fontsById.end()) {
+            continue; // 字体已销毁：迟到结果丢弃（id 不复用）
+        }
+        bool applied = false;
+        if (result.success) {
+            applied = it->second->ApplyGlyphResult(result.codepoint, result.bytes.data(), result.cellW, result.cellH, result.layoutEpoch);
+        }
+        if (!applied) {
+            it->second->MarkGlyphFailed(result.codepoint);
+        }
+        if (std::find(notified.begin(), notified.end(), result.fontId) == notified.end()) {
+            notified.push_back(result.fontId);
+            it->second->NotifyGlyphsReady();
+        }
+    }
+}
+
+void FontManager::dispatchPendingRequests() {
+    if (!m_impl->m_worker) {
+        return;
+    }
+    std::vector<GlyphWorker::Task> tasks;
+    for (auto& entry : m_impl->m_fontFamilies) {
+        const DynamicFontSharedPtr& font = entry.second;
+        auto requests = font->CollectPendingRequests();
+        if (requests.empty()) {
+            continue;
+        }
+        const uint32_t fontId = font->GetFontId();
+        const auto fontData = font->GetFontData();
+        const bool glyphSdf = font->GetSdfMethod() == SdfMethod::GlyphSdf;
+        tasks.reserve(tasks.size() + requests.size());
+        for (const auto& request : requests) {
+            tasks.push_back({fontId, request.codepoint, request.glyphIndex, request.cellW, request.cellH,
+                             request.layoutEpoch, glyphSdf, fontData});
+        }
+    }
+    if (!tasks.empty()) {
+        m_impl->m_worker->Enqueue(std::move(tasks));
+    }
+}
+
+void FontManager::shutdown() {
+    if (m_impl->m_worker) {
+        m_impl->m_worker->Shutdown();
+    }
+}
+
+void FontManager::prewarmGlyphs(const std::string& fontName, const std::wstring& text, float fontSize) {
+    const auto font = m_impl->getFont(fontName);
+    if (!font) {
+        return;
+    }
+    for (wchar_t c : text) {
+        font->GetGlyph(static_cast<int32_t>(c), fontSize);
+    }
+    dispatchPendingRequests();
 }
 
 void FontManager::preloadDefaultFontAsync() {
@@ -145,18 +242,6 @@ void FontManager::initialize() {
 
 void FontManager::addFonts(const std::vector<FontInfo>& fontsConfig) {
     m_impl->addFonts(fontsConfig);
-}
-
-int32_t FontManager::getTextWidth(const TextTextureInfoSharedPtr& textInfo) {
-    return 0;
-}
-
-int32_t FontManager::getTextHeight(const TextTextureInfoSharedPtr& textInfo) {
-    return 0;
-}
-
-int32_t FontManager::getTextWidthNoWrap(const TextTextureInfoSharedPtr& textInfo) {
-    return 0;
 }
 
 std::shared_ptr<DynamicFont> fonts_internal::getFont(const std::string& fontName) {

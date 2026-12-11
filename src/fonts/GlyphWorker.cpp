@@ -1,0 +1,179 @@
+//
+// Created by lance on 2026/12/10.
+//
+
+#include "GlyphWorker.h"
+
+#include <cstring>
+#include <exception>
+#include <unordered_map>
+
+#include "stb_truetype.h"
+#include "DynamicFont.h"
+#include "FontUtils.h"
+#include "morrow/utils/Log.h"
+
+namespace morrow {
+
+bool GenerateGlyphSdf(const stbtt_fontinfo* info, float scale, int glyphIndex,
+                      int cellW, int cellH, bool glyphSdf,
+                      int spread, int onedge, float pixelDistScale,
+                      std::vector<unsigned char>& out) {
+    int width = 0;
+    int height = 0;
+    int xoff = 0;
+    int yoff = 0;
+    if (glyphSdf) {
+        unsigned char* sdf = stbtt_GetGlyphSDF(info, scale, glyphIndex, spread, static_cast<unsigned char>(onedge), pixelDistScale, &width, &height, &xoff, &yoff);
+        if (!sdf) {
+            return false;
+        }
+        out.assign(sdf, sdf + static_cast<size_t>(width) * height);
+        stbtt_FreeSDF(sdf, nullptr);
+        return width == cellW && height == cellH;
+    }
+    // BitmapEdt：先按字形框尺寸光栅化（内容在框位图 (0,0)，经典语义），再拷入
+    // 单元的 (spread, spread) 处保证四周 spread 完整——shift 不能当平移用，
+    // 否则负距离场被裁剪、笔画顶缘渲染成"两头细中间粗"（详见 DynamicFont 注释）。
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    stbtt_GetGlyphBitmapBox(info, glyphIndex, scale, scale, &x0, &y0, &x1, &y1);
+    const int boxWidth = x1 - x0;
+    const int boxHeight = y1 - y0;
+    if (boxWidth <= 0 || boxHeight <= 0) {
+        return false;
+    }
+    if (cellW != boxWidth + spread * 2 || cellH != boxHeight + spread * 2) {
+        return false; // 与主线程装箱时不一致的单元尺寸：任务过期，防御
+    }
+    std::vector<unsigned char> coverage(static_cast<size_t>(cellW) * cellH, 0);
+    std::vector<unsigned char> glyphCoverage(static_cast<size_t>(boxWidth) * boxHeight);
+    stbtt_MakeGlyphBitmap(info, glyphCoverage.data(), boxWidth, boxHeight, boxWidth, scale, scale, glyphIndex);
+    for (int row = 0; row < boxHeight; ++row) {
+        std::memcpy(coverage.data() + (static_cast<size_t>(row + spread) * cellW + spread),
+                    glyphCoverage.data() + static_cast<size_t>(row) * boxWidth, static_cast<size_t>(boxWidth));
+    }
+    FontUtils::encodeSdfFromCoverage(coverage.data(), cellW, cellH, onedge, pixelDistScale, out);
+    return true;
+}
+
+GlyphWorker::GlyphWorker(int threadCount) {
+    for (int i = 0; i < threadCount; ++i) {
+        m_threads.emplace_back(&GlyphWorker::WorkerLoop, this);
+    }
+}
+
+GlyphWorker::~GlyphWorker() {
+    Shutdown();
+}
+
+void GlyphWorker::Enqueue(std::vector<Task>&& tasks) {
+    if (tasks.empty()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_stopping) {
+            return;
+        }
+        if (m_queue.empty()) {
+            m_queue = std::move(tasks);
+        } else {
+            m_queue.insert(m_queue.end(), std::make_move_iterator(tasks.begin()), std::make_move_iterator(tasks.end()));
+        }
+    }
+    m_cv.notify_one();
+}
+
+void GlyphWorker::CollectResults(std::vector<Result>& out) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    out.swap(m_results);
+}
+
+void GlyphWorker::SetWakeCallback(std::function<void()> callback) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_wakeCallback = std::move(callback);
+}
+
+void GlyphWorker::Shutdown() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_stopping) {
+            return;
+        }
+        m_stopping = true;
+        m_queue.clear();
+    }
+    m_cv.notify_all();
+    for (auto& thread : m_threads) {
+        if (thread.joinable()) {
+            thread.join();
+        }
+    }
+    m_threads.clear();
+    // 在途结果随字体一起废弃（关停协议阶段 2：工线程先于字体管理器拆除）。
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_results.clear();
+}
+
+void GlyphWorker::WorkerLoop() {
+    // 每线程一份 stbtt_fontinfo 缓存（键 = 字体字节地址）；stb_truetype v1.26 的
+    // fontinfo 字段只在 InitFont 路径写入，分持属防御性做法，成本可忽略。
+    static thread_local std::unordered_map<const std::vector<unsigned char>*, stbtt_fontinfo> t_fonts;
+    for (;;) {
+        Task task;
+        std::function<void()> wake;
+        {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            m_cv.wait(lock, [this] { return m_stopping || !m_queue.empty(); });
+            if (m_stopping && m_queue.empty()) {
+                return;
+            }
+            task = std::move(m_queue.back());
+            m_queue.pop_back();
+            wake = m_wakeCallback;
+        }
+        Result result;
+        result.fontId = task.fontId;
+        result.codepoint = task.codepoint;
+        result.cellW = task.cellW;
+        result.cellH = task.cellH;
+        result.layoutEpoch = task.layoutEpoch;
+        try {
+            if (task.fontData && !task.fontData->empty()) {
+                auto it = t_fonts.find(task.fontData.get());
+                if (it == t_fonts.end()) {
+                    stbtt_fontinfo info {};
+                    if (!stbtt_InitFont(&info, task.fontData->data(), 0)) {
+                        LOG_E("GlyphWorker: stbtt_InitFont failed for font {}", task.fontId);
+                    } else {
+                        it = t_fonts.emplace(task.fontData.get(), info).first;
+                    }
+                }
+                if (it != t_fonts.end()) {
+                    const float scale = stbtt_ScaleForMappingEmToPixels(&it->second, DynamicFont::REFERENCE_FONT_SIZE);
+                    if (GenerateGlyphSdf(&it->second, scale, task.glyphIndex, task.cellW, task.cellH, task.glyphSdf,
+                                         DynamicFont::SDF_SPREAD, DynamicFont::SDF_ONEDGE, DynamicFont::SDF_PIXEL_DIST_SCALE,
+                                         result.bytes)) {
+                        result.success = true;
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            // 单个任务失败不得拖垮线程：按 Failed 处理（只报一次错，见 MarkGlyphFailed）
+            LOG_E("GlyphWorker: task for U+{:X} threw: {}", task.codepoint, e.what());
+            result.bytes.clear();
+        } catch (...) {
+            LOG_E("GlyphWorker: task for U+{:X} threw an unknown exception", task.codepoint);
+            result.bytes.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_results.push_back(std::move(result));
+        }
+        if (wake) {
+            wake(); // requestRender：按需渲染模式下字形就绪补出帧
+        }
+    }
+}
+
+} // namespace morrow

@@ -6,6 +6,7 @@
 #define DYNAMICFONT_H
 
 
+#include <atomic>
 #include <vector>
 #include <unordered_map>
 #include <string>
@@ -35,6 +36,16 @@ public:
     // 且 ≤ GLStateCache::kMaxTextureUnits。超限的字形在页回收落地前直接失败。
     static constexpr int32_t FONT_MAX_PAGES = 8;
 
+    // ── SDF 编码参数（必须与 font.frag / font_shadow.frag 内的常量一致）──
+    // d_px = (sample - SDF_EDGE_NORM) * SDF_PX_PER_UNIT
+    // 场覆盖字形框 ± SDF_SPREAD px（外 128/16 = 8px，内 127/16 ≈ 7.9px），
+    // 匹配通用 UI 推荐配置（参考字号 44px + spread 8px）。
+    static constexpr int SDF_SPREAD = 8;
+    static constexpr int SDF_ONEDGE = 128;
+    static constexpr float SDF_PIXEL_DIST_SCALE = 16.0f;
+    static constexpr float SDF_EDGE_NORM = 128.0f / 255.0f;
+    static constexpr float SDF_PX_PER_UNIT = 255.0f / 16.0f;
+
     explicit DynamicFont(int32_t initialAtlasSize = 0);
 
     ~DynamicFont();
@@ -52,8 +63,10 @@ public:
     // 当前 SDF 生成方式
     SdfMethod GetSdfMethod() const;
 
-    // 获取字符字形信息（如果不存在则动态生成）。
+    // 获取字符字形信息（如果不存在则请求生成）。
     // 返回值已按目标字号缩放（纹理坐标除外——始终指向图集原始单元格）。
+    // 异步模式下未就绪字形 state = Pending（几何与 UV 已确定，advance 不变），
+    // 消费方按 state 决定是否绘制；就绪由 GetGlyphReadyEpoch 通知。
     FontGlyph GetGlyph(int32_t codepoint, float fontSize);
 
     // 获取字体度量（已按目标字号缩放）
@@ -64,6 +77,47 @@ public:
     int32_t GetPageCount() const { return static_cast<int32_t>(m_pages.size()); }
 
     const std::shared_ptr<FontPage>& GetPage(int32_t index) const { return m_pages[static_cast<size_t>(index)]; }
+
+    // ── 异步生成（GlyphWorker 协作，全部仅在主线程调用）──
+
+    // 字形就绪批次代次：任一字形 Ready/Failed 落盘后递增。
+    // Label 据此扫描自己的等待列表，只重建 Mesh、不重新布局。
+    uint64_t GetGlyphReadyEpoch() const { return m_readyEpoch; }
+
+    // 布局失效代次：页回收等使字形记录整体失效时递增（Label 需重新布局）。
+    uint64_t GetGlyphLayoutEpoch() const { return m_layoutEpoch; }
+
+    // 请求时的布局代次随任务带出，结果过期（页已回收）时被丢弃。
+    struct GlyphRequest {
+        int32_t codepoint = 0;
+        int32_t glyphIndex = 0;
+        int32_t cellW = 0;
+        int32_t cellH = 0;
+        uint64_t layoutEpoch = 0;
+    };
+
+    // 取走本帧积累的生成请求（帧末由 FontManager 派发给 GlyphWorker）。
+    std::vector<GlyphRequest> CollectPendingRequests();
+
+    // 工线程结果落盘：写页镜像、Pending → Ready。返回是否生效（无效 / 过期 /
+    // 已失败的请求返回 false，结果按丢弃处理）。
+    bool ApplyGlyphResult(int32_t codepoint, const unsigned char* bytes, int32_t cellW, int32_t cellH, uint64_t layoutEpoch);
+
+    // 生成失败 / 过期：置 Failed（按不可见字形处理，只报一次错）。
+    void MarkGlyphFailed(int32_t codepoint);
+
+    // 有字形落盘（Ready 或 Failed）后调用：递增就绪代次。
+    void NotifyGlyphsReady() { ++m_readyEpoch; }
+
+    // 异步生成开关（FontManager 依 GlyphWorker 是否存在设置；false = 同步模式，
+    // GetGlyph 内联生成，用于调试 / 单核目标 / 截图自动化）。
+    void SetAsyncGeneration(bool async) { m_asyncGeneration = async; }
+
+    // 进程内唯一字体 id（结果按 id 路由；不复用）。
+    uint32_t GetFontId() const { return m_fontId; }
+
+    // 字体字节（GlyphWorker 在途任务的存活保障）
+    const std::shared_ptr<std::vector<unsigned char>>& GetFontData() const { return m_fontData; }
 
     // 设置抗锯齿质量 (0-3)。SDF 光栅化下不再参与渲染，仅为兼容保留。
     void SetAntialiasingQuality(int32_t quality);
@@ -91,15 +145,19 @@ private:
     // 初始化参考字号的字体度量
     void InitializeMetrics(GlyphCache& cache);
 
-    // 生成字符到图集页（装箱 + 写入页镜像）
-    bool GenerateGlyphToAtlas(int32_t codepoint, GlyphCache& cache);
+    // 主线程：度量 + 装箱 + 登记请求（不光栅化）。空格等不可见字形直接 Ready。
+    bool RequestGlyph(int32_t codepoint, GlyphCache& cache);
+
+    // 同步模式：内联生成全部待处理请求（等于异步模式的工线程 + 帧首套用压缩到一步）。
+    void GeneratePendingInline();
 
     // 新建一页（超过 FONT_MAX_PAGES 时失败；页回收落地前无淘汰）
     bool EnsureNewPage();
 
 private:
     stbtt_fontinfo m_fontInfo;
-    std::vector<unsigned char> m_fontData;
+    // 字体字节用 shared_ptr 持有：在途工线程任务只依赖它，不引用 DynamicFont。
+    std::shared_ptr<std::vector<unsigned char>> m_fontData = std::make_shared<std::vector<unsigned char>>();
     // ── 图集分页 ──
     // 页按需追加；新页不改变任何已有字形的 UV / 单元位置，不重建任何 Mesh。
     std::vector<std::shared_ptr<FontPage>> m_pages;
@@ -107,21 +165,18 @@ private:
     // 字符缓存（单一参考字号）
     GlyphCache m_glyphCache;
 
+    // ── 异步生成状态（仅主线程读写）──
+    std::vector<GlyphRequest> m_pendingRequests;
+    uint64_t m_readyEpoch = 1;
+    uint64_t m_layoutEpoch = 1;
+    bool m_asyncGeneration = false;
+    uint32_t m_fontId = 0;
+
     // 渲染设置
     int32_t m_aaQuality = 1; // 抗锯齿质量（SDF 光栅化下不再使用，保留 API 兼容）
     float m_charSpacing = 0.0f; // 字符间距
     float m_lineSpacing = 0.0f; // 行间距
     SdfMethod m_sdfMethod = SdfMethod::BitmapEdt; // SDF 生成方式
-
-    // ── SDF 图集参数（必须与 font.frag / font_shadow.frag 内的常量一致）──
-    // d_px = (sample - SDF_EDGE_NORM) * SDF_PX_PER_UNIT
-    // 场覆盖字形框 ± SDF_SPREAD px（外 128/16 = 8px，内 127/16 ≈ 7.9px），
-    // 匹配通用 UI 推荐配置（参考字号 44px + spread 8px）。
-    static constexpr int SDF_SPREAD = 8;
-    static constexpr unsigned char SDF_ONEDGE = 128;
-    static constexpr float SDF_PIXEL_DIST_SCALE = 16.0f;
-    static constexpr float SDF_EDGE_NORM = 128.0f / 255.0f;
-    static constexpr float SDF_PX_PER_UNIT = 255.0f / 16.0f;
 };
 
 using DynamicFontSharedPtr = std::shared_ptr<DynamicFont>;

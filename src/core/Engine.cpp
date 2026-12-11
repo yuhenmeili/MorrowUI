@@ -72,6 +72,16 @@ Engine::Engine(const EngineOptions& options) {
     // 字体配置须在平台初始化（ensureRenderCapabilities → FontManager::initialize）前生效。
     auto& fontManager = *GlobalObject::getInstance().getFontManager();
     fontManager.setDefaultFontEnabled(!options.skipDefaultFont);
+    fontManager.setGlyphWorkerThreads(options.fontGlyphThreads);
+    // 字形工线程完成时的唤醒回调：requestRender 可跨线程调用（原子标志 +
+    // wakeEventLoop）。捕获 weak_ptr，关停后自然失效，工线程不再触碰单例。
+    std::weak_ptr<RenderingThread> weakRenderingThreadForWake =
+        GlobalObject::getInstance().getRenderingThread();
+    fontManager.setGlyphWakeCallback([weakRenderingThreadForWake]() {
+        if (const auto renderingThread = weakRenderingThreadForWake.lock()) {
+            renderingThread->requestRender();
+        }
+    });
     if (!options.skipDefaultFont && options.asyncFontPreload) {
         // 默认字体读盘与下方 EGL 初始化/窗口创建并行。
         fontManager.preloadDefaultFontAsync();
@@ -369,6 +379,9 @@ void Engine::render() {
         // ── 阶段 2: 主线程任务与动画准备 ──
         m_mainThreadDispatcher->drain();
         m_events.onFrameBegin.notify();
+        // 字形工线程结果统一在本帧开头套用：所有 Label 在同一帧看到同一批
+        // 就绪字形（懒套用会让先更新的 Label 与后更新的不一致）。
+        GlobalObject::getInstance().getFontManager()->applyAsyncResults();
         TweenManager::getInstance().update(m_frameState);
 
         // ── 阶段 3: 渲染管线 ──
@@ -391,6 +404,9 @@ void Engine::render() {
         if (mirrorActive) {
             m_platform->endContentPass(m_frameState);
         }
+        // 本帧积累的字形生成请求统一在渲染项提交之后一次性入队工线程
+        //（一帧一次加锁 + 一次通知；工线程在帧尾与空闲期工作）。
+        GlobalObject::getInstance().getFontManager()->dispatchPendingRequests();
         // ── 阶段 4: 帧后处理 ──
         m_frameState->frameNumber++;
         heartbeat();

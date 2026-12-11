@@ -175,6 +175,22 @@ void MRLabel::update(FrameStateSharedPtr frameState) {
         BindPageTextures();
     }
 
+    // 等待列表里有字形刚就绪 / 失败：只重建 Mesh（advance 不变，无需重新布局）
+    if (m_font && !m_waitingGlyphs.empty() && m_font->GetGlyphReadyEpoch() != m_glyphReadyEpoch) {
+        std::vector<int32_t> stillWaiting;
+        for (const int32_t codepoint : m_waitingGlyphs) {
+            const FontGlyph glyph = m_font->GetGlyph(codepoint, m_fontSize);
+            if (glyph.state == GlyphState::Pending) {
+                stillWaiting.push_back(codepoint);
+            }
+        }
+        m_glyphReadyEpoch = m_font->GetGlyphReadyEpoch();
+        if (stillWaiting.size() != m_waitingGlyphs.size()) {
+            m_waitingGlyphs = std::move(stillWaiting);
+            createTextMesh();
+        }
+    }
+
     if (m_isTextLayoutDirty || m_isAlignDirty) {
         m_font = fonts_internal::getFont(m_fontName);
         if (!m_font && !m_text.empty()) {
@@ -386,6 +402,7 @@ void MRLabel::createTextMesh() {
     auto transform = getComponent<Transform>();
     auto mesh = getComponent<MeshFilter>()->getMesh();
     mesh->clear();
+    m_waitingGlyphs.clear();
     if (!m_font || m_lines.empty() || !transform) {
         return;
     }
@@ -406,6 +423,15 @@ void MRLabel::createTextMesh() {
 
             const FontGlyph glyph = m_font->GetGlyph(c, m_fontSize);
             if (!glyph.generated) continue;
+            if (glyph.state == GlyphState::Pending) {
+                // 工线程尚未产出：跳过并记入等待列表（几何已确定，
+                // 不重新布局；就绪后由 update 扫描重建 Mesh）
+                if (std::find(m_waitingGlyphs.begin(), m_waitingGlyphs.end(), static_cast<int32_t>(c)) == m_waitingGlyphs.end()) {
+                    m_waitingGlyphs.push_back(static_cast<int32_t>(c));
+                }
+                continue;
+            }
+            if (glyph.state == GlyphState::Failed) continue;
 
             // 渲染字符四边形（a_position.z 携带页号）
             renderGlyphQuad(&glyph, currentX, baselineY, glyph.page, vertices, uvs, indices);
@@ -426,5 +452,9 @@ void MRLabel::createTextMesh() {
     mesh->setVertices(vertices);
     mesh->setUVs(uvs);
     mesh->setIndices(indices);
+
+    if (m_font) {
+        m_glyphReadyEpoch = m_font->GetGlyphReadyEpoch();
+    }
 }
 } // namespace morrow

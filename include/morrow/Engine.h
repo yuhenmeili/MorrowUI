@@ -74,6 +74,11 @@ struct EngineOptions {
     /// 见 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md），该字段不再生效。
     /// 保留字段以兼容既有配置代码，未来版本移除。
     int32_t fontAtlasInitialSize = 0;
+    /// 字形工线程数（默认 2）：字形光栅化 + EDT 全部在工线程执行，主线程只做
+    /// 度量与装箱；0 = 同步模式（GetGlyph 内联生成，调试 / 单核 / 截图自动化）。
+    /// 冷启动头几帧文字逐步补齐；需要首帧带完整文字的场景可在渲染循环开始前
+    /// 调 FontManager::prewarmGlyphs（引擎内部）或配置为 0。
+    int32_t fontGlyphThreads = 2;
 
     // ── 背景模糊（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.7）──
     /// 启动档位：Off = 全程退化路径（RT 链不分配，毛玻璃降级为 tint 面板）；

@@ -9,6 +9,14 @@
 #include <cstdint>
 
 namespace morrow {
+// 字形生命周期：请求时即确定几何与 UV（Pending），工线程产出 SDF 后置 Ready；
+// 生成失败 / 页回收导致过期时置 Failed（按不可见字形处理，不重试）。
+enum class GlyphState : uint8_t {
+    Pending,
+    Ready,
+    Failed,
+};
+
 // 字符字形信息
 struct FontGlyph {
     int32_t codepoint; // Unicode码点
@@ -26,7 +34,8 @@ struct FontGlyph {
     float texCoordX, texCoordY; // 左下角
     float texCoordWidth, texCoordHeight; // 宽高
 
-    bool generated = false; // 是否已生成纹理
+    bool generated = false; // 字形记录有效（几何 / UV 已确定；空格等不可见字形也为 true）
+    GlyphState state = GlyphState::Pending; // 纹理内容是否已写入页镜像
 };
 
 // 字体度量信息
