@@ -4,6 +4,7 @@
 
 #include "FontPage.h"
 #include "GpuTypes.h"
+#include "TextureInternal.h"
 
 #include <algorithm>
 #include <cstring>
@@ -93,18 +94,18 @@ void FontPage::WriteCell(int32_t x, int32_t y, int32_t width, int32_t height, co
 }
 
 void FontPage::render(FrameStateSharedPtr /*frameState*/) {
-    if (!m_textureHandle.isValid()) {
+    if (!TextureInternal::handleRef(*this).isValid()) {
         // 惰性初始化：首个字形写入镜像后才创建 GPU 纹理，且只分配显存
         //（空数据 glTexImage2D，bytes = 0 时代理侧不拷贝像素）。
         // 从未使用的字体不在启动期上传一张全零图集。
-        m_textureHandle = RENDERINGTHREAD->createTexture2D(m_textureInfo->imageType);
+        TextureInternal::handleRef(*this) = RENDERINGTHREAD->createTexture2D(m_textureInfo->imageType);
         auto& data = *m_textureData;
         data.bytes = 0;
         data.compressedTexture = false;
         data.pixels = nullptr;
         data.cpuPixelOwner.reset();
         data.gpuUseCompleteCallback = nullptr;
-        RENDERINGTHREAD->updateTexture2D(m_textureHandle, data);
+        RENDERINGTHREAD->updateTexture2D(TextureInternal::handleRef(*this), data);
     }
     if (m_dirty) {
         UploadDirtyRegion();
@@ -127,7 +128,7 @@ void FontPage::UploadDirtyRegion() {
     auto& data = *m_textureData;
     data.pixels = nullptr;
     data.cpuPixelOwner.reset();
-    RENDERINGTHREAD->updateSubTexture2D(m_textureHandle, data, x, y, width, height, m_staging.data());
+    RENDERINGTHREAD->updateSubTexture2D(TextureInternal::handleRef(*this), data, x, y, width, height, m_staging.data());
     // 同一纹理对象内容变化：递增修订号，供背景模糊等内容缓存签名识别。
     markContentDirty();
     m_dirty = false;

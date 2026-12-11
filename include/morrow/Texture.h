@@ -15,11 +15,14 @@
 #include "morrow/DriverEnums.h"
 #include "morrow/scene3d/FrameState.h"
 #include "morrow/GlobalDefine.h"
-#include "morrow/ResourceHandle.h"
 #include "morrow/core/Observable.h"
 
 namespace morrow {
 struct TextureData;
+
+// 引擎内部入口（实现头 TextureInternal.h 定义）：GPU 句柄的取用点，
+// 句柄值不进公共 API。见 ARCHITECTURE.md §8.1。
+struct TextureInternal;
 struct TextureInfo {
     std::string textureName;
 
@@ -120,6 +123,12 @@ public:
 protected:
     explicit Texture(ImageType imageType);
 
+    friend struct TextureInternal;
+
+    /// 内部 GPU 状态（纹理句柄），对公共头不可见。
+    struct TextureGpuState;
+    std::unique_ptr<TextureGpuState> m_gpuState;
+
     bool deployTexture();
 
     /// 像素内容已变但纹理对象未替换时调用（动态图集类纹理的子区域上传后）。
@@ -149,7 +158,6 @@ private:
 
 protected:
     TextureInfoSharedPtr m_textureInfo = std::make_shared<TextureInfo>();
-    HwTexture2D m_textureHandle{0};
     std::unique_ptr<TextureData> m_textureData;
 
 private:
