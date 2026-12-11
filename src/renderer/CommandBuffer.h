@@ -75,6 +75,10 @@ public:
     CommandBuffer& operator=(const CommandBuffer&) = delete;
     CommandBuffer(CommandBuffer&&) = default;
     CommandBuffer& operator=(CommandBuffer&&) = default;
+    // 析构时释放已登记的 payload（架构文档 9.3 约束 4/7）：未 clear() 的槽里
+    // 非平凡 payload 的析构函数必须执行，否则关停时泄漏检测不再可靠。
+    // move 后的源对象 m_cleanups 已被移空，此处为空操作
+    ~CommandBuffer() { clear(); }
 
     // ---------------------------------------------------------------
     // Encode a trivially-destructible payload inline.

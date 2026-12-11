@@ -49,7 +49,7 @@ public:
 
     bool checkSSBOSupport() override;
 
-    void syncRenderThread() override;
+    bool syncRenderThread() override;
 
     /// 关停审计：统计后端注册表内仍存活的 GPU 对象，逐类型打印并返回总数。
     /// 关停协议阶段 4（syncRenderThread 之后、渲染线程空闲时）调用。

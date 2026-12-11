@@ -170,21 +170,29 @@ Engine::~Engine() {
     GlobalObject::getInstance().destroyResources();
     LOG_I("ENGINE_DTOR: stage2 done (owners released) platformCount={}", m_platform.use_count());
 
-    // 阶段 3：同步在途删除命令 —— 阶段 2 入队的删除全部执行完（GL 对象已删）
+    // 阶段 3：同步在途删除命令 —— 阶段 2 入队的删除全部执行完（GL 对象已删）。
+    // 同步命令因缓冲溢出被丢弃时返回 false：渲染线程可能仍在执行，阶段 4 的
+    // 注册表直读没有保护，跳过审计（R4，评估文档 4.1）
+    bool stage3Synced = true;
     if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
         if (const auto& device = renderingThread->getDevice()) {
-            device->syncRenderThread();
+            stage3Synced = device->syncRenderThread();
         }
     }
     LOG_I("ENGINE_DTOR: stage3 done (pending deletes executed)");
 
     // 阶段 4：关停审计 —— 注册表存活计数应为 0；违规者已由审计逐类型打印
     //（MORROW_RESOURCE_AUDIT_ASSERT 构建下断言失败，其余构建仅 LOG_E）。
+    // 前置条件是"已 sync、渲染线程空闲"：阶段 3 未真正同步时跳过
     uint32_t liveResources = 0;
-    if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
-        if (const auto& device = renderingThread->getDevice()) {
-            liveResources = device->auditLiveGpuResources("ENGINE_DTOR audit");
+    if (stage3Synced) {
+        if (const auto renderingThread = GlobalObject::getInstance().getRenderingThread()) {
+            if (const auto& device = renderingThread->getDevice()) {
+                liveResources = device->auditLiveGpuResources("ENGINE_DTOR audit");
+            }
         }
+    } else {
+        LOG_E("ENGINE_DTOR: stage3 sync failed (command buffer overflow), skip stage4 audit");
     }
 #if defined(MORROW_RESOURCE_AUDIT_ASSERT)
     assert(liveResources == 0 && "GPU resources leaked at engine shutdown (see audit log above)");

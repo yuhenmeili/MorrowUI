@@ -566,26 +566,34 @@ bool RenderDeviceProxy::checkSSBOSupport() {
     if (!m_threaded)
         return m_realDevice->checkSSBOSupport();
 
+    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），按不支持
+    // 返回（调用方回退标准绘制路径，安全侧）
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
     auto* pl = CMD_BUF.pushNT<CheckSSBOSupportPayload>(Cmd_CheckSSBOSupport);
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::checkSSBOSupport dropped: command buffer overflow");
+        return false;
+    }
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
     return result.get();
 }
 
-void RenderDeviceProxy::syncRenderThread() {
+bool RenderDeviceProxy::syncRenderThread() {
     if (!m_threaded)
-        return;
+        return true;
 
     // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），按未同步返回
     const size_t droppedBefore = CMD_BUF.droppedCommands();
     auto* pl = CMD_BUF.pushNT<SyncRenderThreadPayload>(Cmd_SyncRenderThread);
     if (CMD_BUF.droppedCommands() != droppedBefore) {
         LOG_E("RenderDeviceProxy::syncRenderThread dropped: command buffer overflow");
-        return;
+        return false;
     }
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
     result.get();
+    return true;
 }
 
 uint32_t RenderDeviceProxy::auditLiveGpuResources(const char* context) const {
@@ -598,9 +606,16 @@ SSBOReflectedLayout RenderDeviceProxy::reflectSSBOBlock(HwGPUProgram program, co
     if (!m_threaded)
         return m_realDevice->reflectSSBOBlock(program, blockName);
 
+    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），返回空布局
+    //（调用方按无反射数据处理，回退逐字段绑定路径）
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
     auto* pl = CMD_BUF.pushNT<ReflectSSBOBlockPayload>(Cmd_ReflectSSBOBlock);
     pl->program = program;
     pl->blockName = blockName;
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::reflectSSBOBlock dropped: command buffer overflow");
+        return {};
+    }
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
     return result.get();

@@ -40,7 +40,9 @@ public:
     /// 阻塞到渲染线程执行完已提交的全部命令为止（含此前排队的 makeCurrent）。
     /// 主线程要直接销毁 / 重建原生窗口与 surface 之前调用（生命周期操作，
     /// 非热路径）；单线程渲染为空操作。
-    virtual void syncRenderThread() = 0;
+    /// 返回 false 表示同步命令因缓冲溢出被丢弃、并未真正同步（调用方不得
+    /// 再假定渲染线程空闲，例如跳过依赖该前置条件的注册表审计）。
+    virtual bool syncRenderThread() = 0;
 
     //---------------------------------------------------Pipeline state---------------------------------------------------
     virtual void bindPipelineState(const GraphicsPipelineState& state) = 0;

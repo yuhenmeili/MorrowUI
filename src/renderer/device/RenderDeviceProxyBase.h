@@ -7,6 +7,7 @@
 #define MORROW_RENDERER_THREADESDEVICEBASE_H_
 
 #include "RenderDevice.h"
+#include <atomic>
 #include <thread>
 #include "PlatformSemaphore.h"
 #include "Platform.h"
@@ -50,7 +51,8 @@ protected:
 
 private:
     std::shared_ptr<std::thread> m_thread;
-    bool m_quit;
+    // 渲染线程只读、主线程写：必须为原子量，普通 bool 的跨线程读写是数据竞争（UB）
+    std::atomic<bool> m_quit;
     Semaphore m_waitSem[WaitType_Max];
 
 public:
