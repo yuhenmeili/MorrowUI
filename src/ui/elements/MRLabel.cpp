@@ -78,6 +78,10 @@ MRLabel::MRLabel() {
     const float sdfScale = m_fontSize / DynamicFont::REFERENCE_FONT_SIZE;
     m_material->setFloat("sdfScale", sdfScale);
     m_shadowMaterial->setFloat("sdfScale", sdfScale);
+    // 文字描边：默认关闭（宽度 0 / 描边色全透明）；过渡带 0.5px = 既有 AA
+    m_material->setVector("outlineColor", Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    m_material->setFloat("outlineWidth", 0.0f);
+    m_material->setFloat("outlineSoftness", 0.5f);
     auto transform = getComponent<Transform>();
     transform->addSizeChangeListener([this]() {
         m_isAlignDirty = true;
@@ -283,6 +287,21 @@ void MRLabel::setTextShadowBlur(float blur) {
 void MRLabel::setTextShadowSpread(float spread) {
     m_shadowMaterial->setFloat("shadowSpread", spread);
     requestRender("setTextShadowSpread");
+}
+
+void MRLabel::setOutlineColor(const Vector4& color) {
+    m_material->setVector("outlineColor", color);
+    requestRender("setOutlineColor");
+}
+
+void MRLabel::setOutlineWidth(float width) {
+    m_material->setFloat("outlineWidth", std::max(width, 0.0f));
+    requestRender("setOutlineWidth");
+}
+
+void MRLabel::setOutlineSoftness(float softness) {
+    m_material->setFloat("outlineSoftness", std::max(softness, 0.0f));
+    requestRender("setOutlineSoftness");
 }
 
 //核心布局处理函数

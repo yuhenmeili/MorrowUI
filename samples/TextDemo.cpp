@@ -139,7 +139,37 @@ int main() {
     dropLabel->setTextShadowBlur(4.0f);
     scene->addChild(dropLabel);
 
-    LOG_I("TextDemo started: text input, rich text and label alignment");
+    // SDF 文字特效：描边 / 柔化 / 组合（font shader 逐实例参数，见 MRLabel 描边 API）
+    scene->addChild(createLabel(L"文字特效（描边 / 柔化）", fontName, 120.0f, 820.0f, 620.0f, 40.0f, 26.0f));
+
+    auto outlineLabel = createLabel(L"Outline：白字黑描边 3px", fontName, 120.0f, 865.0f, 620.0f, 44.0f, 26.0f);
+    outlineLabel->setFontColor(Vector4(0.96f, 0.96f, 0.96f, 1.0f));
+    outlineLabel->setOutlineColor(Vector4(0.05f, 0.07f, 0.10f, 1.0f));
+    outlineLabel->setOutlineWidth(3.0f);
+    scene->addChild(outlineLabel);
+
+    auto colorOutlineLabel = createLabel(L"Outline：黄字深蓝描边 4px", fontName, 120.0f, 915.0f, 620.0f, 44.0f, 26.0f);
+    colorOutlineLabel->setFontColor(Vector4(1.0f, 0.85f, 0.1f, 1.0f));
+    colorOutlineLabel->setOutlineColor(Vector4(0.08f, 0.15f, 0.45f, 1.0f));
+    colorOutlineLabel->setOutlineWidth(4.0f);
+    scene->addChild(colorOutlineLabel);
+
+    auto softGlowLabel = createLabel(L"Soft glow：同色柔化外扩（宽 6 / 柔化 3）", fontName, 120.0f, 965.0f, 620.0f, 44.0f, 26.0f);
+    softGlowLabel->setFontColor(Vector4(1.0f, 0.4f, 0.1f, 1.0f));
+    softGlowLabel->setOutlineColor(Vector4(1.0f, 0.4f, 0.1f, 0.55f));
+    softGlowLabel->setOutlineWidth(6.0f);
+    softGlowLabel->setOutlineSoftness(3.0f);
+    scene->addChild(softGlowLabel);
+
+    auto outlineShadowLabel = createLabel(L"Outline + Drop：描边与投影组合", fontName, 120.0f, 1015.0f, 620.0f, 44.0f, 26.0f);
+    outlineShadowLabel->setOutlineColor(Vector4(0.0f, 0.0f, 0.0f, 1.0f));
+    outlineShadowLabel->setOutlineWidth(3.0f);
+    outlineShadowLabel->setTextShadowColor(Vector4(0.0f, 0.0f, 0.0f, 0.6f));
+    outlineShadowLabel->setTextShadowOffset(Vector2(3.0f, 3.0f));
+    outlineShadowLabel->setTextShadowBlur(4.0f);
+    scene->addChild(outlineShadowLabel);
+
+    LOG_I("TextDemo started: text input, rich text, label alignment and text effects");
     engine->render();
     return 0;
 }

@@ -75,6 +75,17 @@ public:
     /// 设置阴影相对字形的扩展/收缩（px）。
     void setTextShadowSpread(float spread);
 
+    // 文字描边与柔化（SDF 距离场，font shader 逐实例参数）
+    /// 设置描边颜色；alpha = 0 或宽度为 0 时关闭描边（默认）。
+    void setOutlineColor(const Vector4& color);
+
+    /// 设置描边宽度（px，控件像素）；0 = 关闭描边。
+    void setOutlineWidth(float width);
+
+    /// 设置边缘过渡带宽（px）。默认 0.5 = 与无描边时的抗锯齿一致；
+    /// 调大整体变柔（配合同色半透明描边即柔光 / 光晕效果）。
+    void setOutlineSoftness(float softness);
+
     // 文本测量
     /// 获取当前文本布局占用的宽度和高度。
     Vector2 getTextExtents() const;
