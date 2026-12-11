@@ -154,11 +154,13 @@ int main() {
     colorOutlineLabel->setOutlineWidth(4.0f);
     scene->addChild(colorOutlineLabel);
 
-    auto softGlowLabel = createLabel(L"Soft glow：同色柔化外扩（宽 6 / 柔化 3）", fontName, 120.0f, 965.0f, 620.0f, 44.0f, 26.0f);
+    // 柔光 = 同色半透明描边 + 过渡带；外扩 + 过渡带受距离场表示范围限制
+    //（约 8 × sdfScale 控件像素，26px 字号约 4.7px，shader 内自动收窄）
+    auto softGlowLabel = createLabel(L"Soft glow：同色柔光（宽 3 / 柔化 1.5）", fontName, 120.0f, 965.0f, 620.0f, 44.0f, 26.0f);
     softGlowLabel->setFontColor(Vector4(1.0f, 0.4f, 0.1f, 1.0f));
     softGlowLabel->setOutlineColor(Vector4(1.0f, 0.4f, 0.1f, 0.55f));
-    softGlowLabel->setOutlineWidth(6.0f);
-    softGlowLabel->setOutlineSoftness(3.0f);
+    softGlowLabel->setOutlineWidth(3.0f);
+    softGlowLabel->setOutlineSoftness(1.5f);
     scene->addChild(softGlowLabel);
 
     auto outlineShadowLabel = createLabel(L"Outline + Drop：描边与投影组合", fontName, 120.0f, 1015.0f, 620.0f, 44.0f, 26.0f);
