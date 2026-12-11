@@ -51,22 +51,19 @@ void PresentStage::beginContentPass(FrameStateSharedPtr frameState) {
         m_contentRT.resize(m_contentWidth, m_contentHeight);
     }
     RENDERINGTHREAD->bindRenderTarget(m_contentRT.getRenderTarget());
-    if (frameState) {
-        // 内容 RT 即本帧的"屏幕"：背景模糊链跑完后要回到这里而不是 FBO 0
-        frameState->screenRenderTarget = m_contentRT.getRenderTarget();
-    }
+    // 内容 RT 即本帧的"屏幕"：bind/unbind 成对，unbind 按栈恢复上一级
+    m_contentPassActive = true;
 }
 
 void PresentStage::endContentPass(FrameStateSharedPtr frameState) {
-    if (frameState) {
-        frameState->screenRenderTarget = HwRenderTarget{0};
+    // beginContentPass 在尺寸不大于 0 时不绑定（m_contentPassActive=false），
+    // endContentPass 不得解绑一个从未绑定的目标——unbind 恢复的是栈顶上一级
+    if (m_contentPassActive) {
+        // unbind 内含 MSAA resolve（MSAA 时 RT 内容 blit 到颜色纹理），
+        // 并按栈恢复绑定前的 FBO 与 viewport
+        RENDERINGTHREAD->unbindRenderTarget();
+        m_contentPassActive = false;
     }
-    if (!m_contentRTCreated) {
-        return;
-    }
-    // unbind 内含 MSAA resolve（MSAA 时 RT 内容 blit 到颜色纹理），
-    // 但 viewport 只按单槽恢复，回窗口前必须显式重设（见 presentAll）
-    RENDERINGTHREAD->unbindRenderTarget();
 }
 
 void PresentStage::presentAll(const std::vector<PlatformWindowSharedPtr>& windows) {

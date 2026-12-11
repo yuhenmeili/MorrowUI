@@ -16,7 +16,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 
 namespace morrow {
 class GPUResourceDomain {

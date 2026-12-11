@@ -155,6 +155,10 @@ public:
 
     void unbindRenderTarget();
 
+    /// 帧末自检：RT 绑定栈应为空（bind/unbind 成对）；不为空打日志并回卷到
+    /// 默认帧缓冲，不让未配对绑定跨帧累积（5.7 方案 2）
+    void rollbackUnbalancedRenderTarget();
+
     // 深度/状态
     void clearDepth();
 
@@ -225,9 +229,21 @@ private:
 
     GLStateCache m_stateCache;
 
+    /// 恢复记录：unbind 时弹出，恢复该层记录的 FBO 与 viewport。
+    /// previous 无效表示上一层是默认帧缓冲。
+    struct RenderTargetScope {
+        HwRenderTarget previous{0};
+        GLint viewportBefore[4] = {0, 0, 0, 0};
+    };
+
     PlatformSharedPtr m_platform;
+    // 当前绑定的 RT（栈顶之外单独记录：resolve 与 createRenderTargetRender 需要）
     HwRenderTarget m_boundRenderTarget{0};
-    GLint m_viewportBeforeRenderTarget[4] = {0, 0, 0, 0};
+    // 渲染目标绑定栈（bind 压入 / unbind 弹出，bind 与 unbind 须成对）。
+    // 溢出时退化：不压栈、unbind 后由帧末回卷兜底（不变量 13，打日志）。
+    static constexpr size_t kRenderTargetStackDepth = 8;
+    RenderTargetScope m_renderTargetStack[kRenderTargetStackDepth];
+    size_t m_renderTargetStackTop = 0;
     ResourceRegistry m_registry;
     // glProgramBinary 磁盘缓存（内容哈希键，源码变化自动失效）
     ShaderBinaryCache m_shaderBinaryCache;

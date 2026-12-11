@@ -9,7 +9,7 @@
 #include "Vector3.h"
 #include "Vector4.h"
 #include "morrow/ClipRect.h"
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 
 namespace morrow {
 class VertexArray;

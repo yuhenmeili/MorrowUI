@@ -13,7 +13,7 @@
 #define MORROW_RENDERER_MATERIALINTERNAL_H_
 
 #include "morrow/Material.h"
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 
 namespace morrow {
 

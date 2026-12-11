@@ -506,7 +506,6 @@ void Engine::updateFrameState() {
     m_frameState->debugWidgetsAfterAnimate.clear();
     m_frameState->drawCallCount = 0;
     if (m_frameState->batchStatistics) m_frameState->batchStatistics->reset();
-    m_frameState->screenRenderTarget = HwRenderTarget{0};
     m_frameState->batchManager = nullptr;
     m_frameState->ssboManager = GlobalObject::getInstance().getSSBOManager();
 }

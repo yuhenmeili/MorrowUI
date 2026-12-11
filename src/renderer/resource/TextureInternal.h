@@ -9,7 +9,7 @@
 #ifndef MORROW_RENDERER_TEXTUREINTERNAL_H_
 #define MORROW_RENDERER_TEXTUREINTERNAL_H_
 
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 #include "morrow/Texture.h"
 
 namespace morrow {

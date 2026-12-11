@@ -140,11 +140,14 @@ foreach(_file IN LISTS _closure)
             endif()
         endforeach()
 
-        # 3.3 GL_ 常量 / glXxx 函数 / EGL 与 GLFW 词汇
+        # 3.3 GL_ 常量 / glXxx 函数 / EGL 与 GLFW 词汇 / 引擎 GPU 句柄类型
+        #（句柄值不进公共 API：MaterialInternal / TextureInternal 是仅有的
+        # 合法出口，见 5.7 收敛；命中即公共面重新泄漏了 Hw 句柄）
         foreach(_pat "[^A-Za-z0-9_]GL_[A-Z0-9_]+"
                      "(^|[^A-Za-z0-9_])gl[A-Z][A-Za-z0-9]*"
                      "[^A-Za-z0-9_]EGL[A-Z]"
-                     "[^A-Za-z0-9_]GLFW[A-Za-z]*")
+                     "[^A-Za-z0-9_]GLFW[A-Za-z]*"
+                     "(^|[^A-Za-z0-9_])Hw(Texture2D|VBO|UBO|SSBO|GPUProgram|RenderTarget)([^A-Za-z0-9_]|$)")
             string(REGEX MATCH "${_pat}" _hit "${_line}")
             if(_hit)
                 string(APPEND _violations

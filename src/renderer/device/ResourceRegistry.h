@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 #include "GlResourceObjects.h"
 
 namespace morrow {

@@ -7,7 +7,7 @@
 
 #include "GpuTypes.h"
 #include "morrow/Material.h"
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 
 namespace morrow {
 

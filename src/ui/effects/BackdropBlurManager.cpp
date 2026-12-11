@@ -528,16 +528,11 @@ void BackdropBlurManager::restoreScreenTarget(const FrameStateSharedPtr& frameSt
     if (!frameState) {
         return;
     }
-    // 回到屏幕目标：默认帧缓冲，或多屏镜像模式的内容 RT——unbindRenderTarget
-    // 固定回 FBO 0，镜像模式下会把后续绘制画错目标。
-    // viewport 必须显式复位：设备侧的 viewport 恢复是"单槽保存"而非栈，链上多次
-    // bind 后 unbind 恢复的是上一级 RT 尺寸的 viewport，不复位的话直绘背景 /
-    // 面片 / 前景批次会画进左下四分之一屏幕。
-    if (frameState->screenRenderTarget.isValid()) {
-        RENDERINGTHREAD->bindRenderTarget(frameState->screenRenderTarget);
-    } else {
-        RENDERINGTHREAD->unbindRenderTarget();
-    }
+    // 设备侧 RT 栈按层恢复后，"回到屏幕目标"已由各 pass 的 unbind 配对完成
+    //（镜像模式回到内容 RT、非镜像回到默认帧缓冲）；这里只复位窗口 viewport
+    // 与 scissor（栈上各层 viewport 是各 RT 自己的尺寸，不是窗口的）。
+    // 此前手动 bind"屏幕 RT"/ unbind 回 FBO 0 的分支随 screenRenderTarget
+    // 字段一并移除（5.7 方案 2）。
     RENDERINGTHREAD->setViewPort(0, 0, frameState->framebufferWidth, frameState->framebufferHeight);
     RENDERINGTHREAD->setScissorRect(false, 0, 0, 0, 0);
 }
@@ -723,6 +718,9 @@ void BackdropBlurManager::drawChainPass(const FrameStateSharedPtr& frameState, O
         frameState->drawCallCount++;
         frameState->batchStatistics->backdropDrawCallCount++;
     }
+    // bind/unbind 成对（5.7 方案 2）：中间无提前返回，链 pass 结束即解绑，
+    // unbind 按栈恢复进入本 pass 前的 FBO 与 viewport
+    RENDERINGTHREAD->unbindRenderTarget();
 }
 
 void BackdropBlurManager::renderBlurQuads(const FrameStateSharedPtr& frameState) {

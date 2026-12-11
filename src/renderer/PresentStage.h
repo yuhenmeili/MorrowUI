@@ -42,12 +42,12 @@ public:
     /// 内容分辨率（主窗口尺寸），beginContentPass 前设置；变化时自动重建 RT
     void setContentSize(int32_t width, int32_t height);
 
-    /// 绑定内容 RT：之后的 clear / 合批渲染全部进入 RT（MSAA 在 unbind 时自动 resolve）。
-    /// 同时把内容 RT 记为本帧的"屏幕目标"（frameState->screenRenderTarget），
-    /// 供背景模糊链跑完后回到这里。
+    /// 绑定内容 RT：之后的 clear / 合批渲染全部进入 RT（MSAA 在 unbind 时自动
+    /// resolve）。bind / unbind 成对（unbind 按设备侧 RT 栈恢复上一级），尺寸
+    /// 不大于 0 时不绑定、endContentPass 相应跳过解绑。
     void beginContentPass(FrameStateSharedPtr frameState);
 
-    /// 解绑内容 RT 并恢复 viewport，复位屏幕目标
+    /// 解绑内容 RT 并按栈恢复绑定前的 FBO 与 viewport
     void endContentPass(FrameStateSharedPtr frameState);
 
     /// 对每个已初始化窗口：makeCurrent → 清屏（黑边）→ 贴图 quad → present
@@ -65,6 +65,9 @@ private:
 
     OffscreenRenderTarget m_contentRT;
     bool m_contentRTCreated = false;
+    // beginContentPass 真的执行了绑定（尺寸<=0 时不绑）：endContentPass 只在
+    // true 时解绑，避免 unbind 掉栈里别的层级
+    bool m_contentPassActive = false;
 
     std::shared_ptr<Material> m_presentMaterial;
     HwVBO m_quadVBO{0};

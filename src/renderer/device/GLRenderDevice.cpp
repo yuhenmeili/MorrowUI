@@ -1111,7 +1111,17 @@ void GLRenderDevice::createRenderTargetRender(HwRenderTarget rtHandle, int32_t w
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // 查完整性时绑定了新建 FBO：恢复到栈顶记录的真实绑定（此前固定回
+    // FBO 0，在别的 RT 绑定期间建 RT 会与设备记录脱节——5.7 方案 2）
+    if (m_boundRenderTarget.isValid()) {
+        auto* boundRt = m_registry.getRenderTarget(m_boundRenderTarget);
+        glBindFramebuffer(GL_FRAMEBUFFER, boundRt ? boundRt->fboID : 0);
+        if (!boundRt) {
+            m_boundRenderTarget = HwRenderTarget{0};
+        }
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 
     m_registry.commitRenderTarget(rtHandle, rt);
 }
@@ -1121,13 +1131,26 @@ void GLRenderDevice::deleteRenderTarget(HwRenderTarget rt) {
     if (m_boundRenderTarget == rt) {
         m_boundRenderTarget = HwRenderTarget{0};
     }
+    for (size_t i = 0; i < m_renderTargetStackTop; ++i) {
+        if (m_renderTargetStack[i].previous == rt) {
+            m_renderTargetStack[i].previous = HwRenderTarget{0};
+        }
+    }
 }
 
 void GLRenderDevice::bindRenderTarget(HwRenderTarget rt) {
     auto* glRt = m_registry.getRenderTarget(rt);
     if (!glRt)
         return;
-    glGetIntegerv(GL_VIEWPORT, m_viewportBeforeRenderTarget);
+    // 压入恢复记录（栈溢出时退化：不压栈，unbind 回默认帧缓冲，
+    // 帧末回卷兜底——不变量 13）
+    if (m_renderTargetStackTop >= kRenderTargetStackDepth) {
+        LOG_E("GLRenderDevice: render target stack overflow (depth={}), unbind degrades to default framebuffer", kRenderTargetStackDepth);
+    } else {
+        auto& scope = m_renderTargetStack[m_renderTargetStackTop++];
+        scope.previous = m_boundRenderTarget;
+        glGetIntegerv(GL_VIEWPORT, scope.viewportBefore);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, glRt->fboID);
     glViewport(0, 0, glRt->width, glRt->height);
     // FBO 切换后 viewport 已变更，同步缓存
@@ -1149,18 +1172,49 @@ void GLRenderDevice::unbindRenderTarget() {
             glBlitFramebuffer(0, 0, glRt->width, glRt->height, 0, 0, glRt->width, glRt->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         }
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (hasBoundRenderTarget) {
-        glViewport(m_viewportBeforeRenderTarget[0], m_viewportBeforeRenderTarget[1], m_viewportBeforeRenderTarget[2], m_viewportBeforeRenderTarget[3]);
-        m_stateCache.viewportX = m_viewportBeforeRenderTarget[0];
-        m_stateCache.viewportY = m_viewportBeforeRenderTarget[1];
-        m_stateCache.viewportW = m_viewportBeforeRenderTarget[2];
-        m_stateCache.viewportH = m_viewportBeforeRenderTarget[3];
+    // 弹出栈顶并恢复上一级：FBO 与 viewport 都按层恢复（此前固定回 FBO 0，
+    // 多屏镜像模式下会把链后的绘制画错目标）
+    HwRenderTarget previous{0};
+    GLint viewportBefore[4] = {0, 0, 0, 0};
+    const bool hasScope = m_renderTargetStackTop > 0;
+    if (hasScope) {
+        const auto& scope = m_renderTargetStack[--m_renderTargetStackTop];
+        previous = scope.previous;
+        for (int i = 0; i < 4; ++i) {
+            viewportBefore[i] = scope.viewportBefore[i];
+        }
+    }
+    if (previous.isValid()) {
+        auto* prevRt = m_registry.getRenderTarget(previous);
+        glBindFramebuffer(GL_FRAMEBUFFER, prevRt ? prevRt->fboID : 0);
+        if (!prevRt) {
+            previous = HwRenderTarget{0};
+        }
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    if (hasScope) {
+        glViewport(viewportBefore[0], viewportBefore[1], viewportBefore[2], viewportBefore[3]);
+        m_stateCache.viewportX = viewportBefore[0];
+        m_stateCache.viewportY = viewportBefore[1];
+        m_stateCache.viewportW = viewportBefore[2];
+        m_stateCache.viewportH = viewportBefore[3];
         m_stateCache.viewportValid = true;
     } else {
         m_stateCache.viewportValid = false;
     }
+    m_boundRenderTarget = previous;
+}
+
+void GLRenderDevice::rollbackUnbalancedRenderTarget() {
+    if (m_renderTargetStackTop == 0 && !m_boundRenderTarget.isValid()) {
+        return;
+    }
+    LOG_E("GLRenderDevice: render target still bound at frame end (stack depth={}), rollback to default framebuffer", m_renderTargetStackTop);
+    m_renderTargetStackTop = 0;
     m_boundRenderTarget = HwRenderTarget{0};
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    m_stateCache.viewportValid = false;
 }
 
 // ---------------------------------------------------------------------------
