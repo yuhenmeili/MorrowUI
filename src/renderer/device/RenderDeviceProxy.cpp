@@ -335,9 +335,14 @@ RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, bool returnResI
     // 像素缓冲为大对象（全分辨率 RGBA 可达数 MB），只保留少量复用
     m_pixelDataRecyclePool = std::make_unique<PixelDataRecyclePool>(16);
 
-    // Prime the free-slots semaphore so the main thread can be (kRingSize-1)
-    // frames ahead without blocking.
-    for (uint32_t i = 0; i < kRingSize - 1; ++i)
+    // Prime the free-slots semaphore so the main thread can run ahead of the
+    // render thread without blocking. 默认 1 帧（maxFramesAhead）：环深对吞吐
+    // 没有贡献（渲染线程受垂直同步限制），只影响输入延迟与抖动平滑（4.5）。
+    // 预置 1 时写槽始终是渲染线程正在执行的槽的后一槽，时序安全不变。
+    uint32_t primedAhead = options.maxFramesAhead > 0 ? static_cast<uint32_t>(options.maxFramesAhead) : 1u;
+    primedAhead = std::min(primedAhead, kRingSize - 1);
+    LOG_I("frame depth: maxFramesAhead={} (ring slots={})", primedAhead, kRingSize);
+    for (uint32_t i = 0; i < primedAhead; ++i)
         m_freeSlotsSem.signal();
 }
 
