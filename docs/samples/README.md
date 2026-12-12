@@ -22,6 +22,7 @@
 | `IBLPrecomputeDemo` | IBL 贴图预计算工具（命令行，无窗口）          | `IBLPrecompute` | [IBLPrecomputeDemo.md](IBLPrecomputeDemo.md) |
 | `ImageDemo` | Image 六卡片展示：圆角、UV 裁剪、合批动画、阴影、图集区域、程序化纹理 | `MRImage`、`Shadow`、`TextureAtlas`、`Texture::setTextureData` | [ImageDemo.md](ImageDemo.md) |
 | `ListNavigationDemo` | 列表选择、树形展开与长列表滚动               | `MRItemList`、`MRTree`、`MRScrollContainer` | [ListNavigationDemo.md](ListNavigationDemo.md) |
+| `MultiScreenDemo` | QNX 双屏多屏渲染开关：Mirror 镜像与 Independent 独立 | `ScreenRenderMode`、`EngineOptions::extraWindowInfos`、`Window::setVisible` | [MultiScreenDemo.md](MultiScreenDemo.md) |
 | `PMemoryDemo` | QNX 下 PMEM/OES 纹理零拷贝接入        | `Texture(OES)`、`MRImage`、`global_tools::loadPmemData` | [PMemoryDemo.md](PMemoryDemo.md) |
 | `Particles2DDemo` | CPU / GPU 两种 2D 粒子系统对比        | `MRCPUParticles2D`、`MRGPUParticles2D` | [Particles2DDemo.md](Particles2DDemo.md) |
 | `RangeControlsDemo` | 滑杆与进度条：联动、纵向、Tween 循环、反向填充    | `MRSlider`、`MRProgressBar`、`Tween` | [RangeControlsDemo.md](RangeControlsDemo.md) |
@@ -50,4 +51,4 @@ cmake --build build --target <DemoName> --parallel 8
 - 想找 3D 能力：看 `GLTFDemo` 与 `IBLPrecomputeDemo`
 - 想找视频/流媒体：看 `VideoStreamPlayerDemo`、`PMemoryDemo`
 - 想找调试/性能观测：看 `DebugDemo`
-- 想找平台特性：看 `PMemoryDemo`
+- 想找平台特性：看 `PMemoryDemo`、`MultiScreenDemo`
