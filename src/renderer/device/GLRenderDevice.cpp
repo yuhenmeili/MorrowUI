@@ -932,8 +932,8 @@ void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
         }
     } else {
         ++m_ssboPersistentCreateCount;
-        LOG_I("SSBO persistent ring created: sectionBytes={}B sections={} capacity={}B",
-              sectionBytes, GlSSBO::kSectionCount, static_cast<size_t>(capacity));
+        // LOG_I("SSBO persistent ring created: sectionBytes={}B sections={} capacity={}B",
+        //       sectionBytes, GlSSBO::kSectionCount, static_cast<size_t>(capacity));
     }
 }
 
@@ -1051,7 +1051,7 @@ void GLRenderDevice::createRenderTargetRender(HwRenderTarget rtHandle, int32_t w
 #endif
     const int32_t requestedSamples = m_platform ? std::max(m_platform->getRequestedSamples(), 1) : 1;
     rt->samples = std::max(1, std::min(requestedSamples, maxSamples));
-    LOG_I("GLRenderDevice::createRenderTarget {}x{}, requestedSamples={}, actualSamples={}", w, h, requestedSamples, rt->samples);
+    // LOG_I("GLRenderDevice::createRenderTarget {}x{}, requestedSamples={}, actualSamples={}", w, h, requestedSamples, rt->samples);
 
     // Allocate storage for the caller-owned texture and attach it below.
     glBindTexture(GL_TEXTURE_2D, colorTex->textureID);

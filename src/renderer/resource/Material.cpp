@@ -260,7 +260,7 @@ void Material::setShader(const std::string& shaderName) {
         loadShader();
         ++m_batchCompatibilityRevision;
         ++m_uniformRevision;
-        LOG_I("set shader {}", shaderName);
+        // LOG_I("set shader {}", shaderName);
     }
 }
 
