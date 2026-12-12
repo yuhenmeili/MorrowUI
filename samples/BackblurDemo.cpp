@@ -294,6 +294,10 @@ int main(int argc, char** argv) {
     // 须存活到 render() 返回
     Observable<>::Connection slideConnection;
     Observable<>::Connection screenshotConnection;
+    // 两个按钮的 onClicked 同理：按钮在下方 else 块里创建，连接若留在块内，
+    // 块结束即析构断开——按下会变色，回调却收不到
+    Observable<BaseButton&>::Connection toggleConnection;
+    Observable<BaseButton&>::Connection qualityConnection;
 
     // 动态纹理：同一 Texture、同一 buffer 指针逐帧原地换内容（AVM 视频 / 相机
     // 帧提交路径）。setTextureData 每次递增纹理内容修订号并请求渲染
@@ -533,7 +537,8 @@ int main(int argc, char** argv) {
         scene->addChild(statusLabel);
         scene->addChild(toggleButton);
 
-        const auto refreshStatus = [&statusLabel, &engine]() {
+        // 回调存活到 render() 返回，块内的 shared_ptr / lambda 按值捕获
+        const auto refreshStatus = [statusLabel, &engine]() {
             std::wstring text = engine->isBackdropBlurEnabled() ? L"[模糊：开启 · " : L"[模糊：关闭（tint 降级）· ";
             switch (engine->getBackdropBlurQuality()) {
                 case BackdropBlurQuality::Off:
@@ -549,11 +554,10 @@ int main(int argc, char** argv) {
             statusLabel->setText(text, "default");
         };
 
-        auto toggleConnection = toggleButton->events().onClicked.connect([&statusLabel, &engine](BaseButton&) {
+        toggleConnection = toggleButton->events().onClicked.connect([statusLabel, &engine](BaseButton&) {
             engine->setBackdropBlurEnabled(!engine->isBackdropBlurEnabled());
             statusLabel->setText(engine->isBackdropBlurEnabled() ? L"[模糊：开启 · 保留档位]" : L"[模糊：关闭（tint 降级）]", "default");
         });
-        (void)toggleConnection;
 
         const auto qualityName = [](BackdropBlurQuality value) -> std::wstring {
             switch (value) {
@@ -587,7 +591,7 @@ int main(int argc, char** argv) {
         scene->addChild(qualityLabel);
         scene->addChild(qualityButton);
 
-        auto qualityConnection = qualityButton->events().onClicked.connect([&refreshStatus, &qualityLabel, &engine, &qualityName](BaseButton&) {
+        qualityConnection = qualityButton->events().onClicked.connect([refreshStatus, qualityLabel, &engine, qualityName](BaseButton&) {
             switch (engine->getBackdropBlurQuality()) {
                 case BackdropBlurQuality::Off:
                     engine->setBackdropBlurQuality(BackdropBlurQuality::Standard);
@@ -602,7 +606,6 @@ int main(int argc, char** argv) {
             refreshStatus();
             qualityLabel->setText(L"档位：" + qualityName(engine->getBackdropBlurQuality()), "default");
         });
-        (void)qualityConnection;
 
         refreshStatus();
     }
