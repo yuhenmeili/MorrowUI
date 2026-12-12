@@ -167,16 +167,14 @@ int main() {
     scene->addChild(zoomImage);
     scene->addChild(createLabel(L"原图", left + 40.0f, bottom + 280.0f, 220.0f, 32.0f, 17.0f, HorizontalAlignment::CENTER));
     scene->addChild(createLabel(L"setScissor 4 倍放大", left + 300.0f, bottom + 330.0f, 220.0f, 32.0f, 17.0f, HorizontalAlignment::CENTER));
-    {
-        // setImageUrl 在首次渲染时才同步解码，加载完成前 getWidth()/getHeight() 为 0，
-        // 直接计算 UV 会得到 NaN（采样变黑）。订阅 onLoaded，尺寸就绪后再应用裁剪。
-        auto scissorConnection = brickTexture->onLoaded().connect([brickTexture, zoomImage]() {
-            const float sourceWidth = static_cast<float>(brickTexture->getWidth());
-            const float sourceHeight = static_cast<float>(brickTexture->getHeight());
-            zoomImage->setScissor(sourceWidth * 0.30f, sourceHeight * 0.30f, sourceWidth * 0.25f, sourceHeight * 0.25f);
-        });
-        (void)scissorConnection;  // main 内存活到渲染结束，RAII 连接无需手动断开
-    }
+    // setImageUrl 在首次渲染时才同步解码，加载完成前 getWidth()/getHeight() 为 0，
+    // 直接计算 UV 会得到 NaN（采样变黑）。订阅 onLoaded，尺寸就绪后再应用裁剪。
+    // 连接必须留在 main 作用域：Connection 析构即断开，块作用域内活不到首次渲染
+    auto scissorConnection = brickTexture->onLoaded().connect([brickTexture, zoomImage]() {
+        const float sourceWidth = static_cast<float>(brickTexture->getWidth());
+        const float sourceHeight = static_cast<float>(brickTexture->getHeight());
+        zoomImage->setScissor(sourceWidth * 0.30f, sourceHeight * 0.30f, sourceWidth * 0.25f, sourceHeight * 0.25f);
+    });
 
     // ---------------------------------------------------------------------
     // 3. 图片墙：10 张图共享纹理，alpha 呼吸动画仍合并为 1 个 SSBO 批次
