@@ -1,7 +1,7 @@
 //
 // BackblurDemo — Kawase 共享背景模糊链演示
-//（docs/road_map/KAWASE_BACKDROP_BLUR_PROPOSAL.md §6 S1/S2/S3 验收场景；刷新
-// 解耦的验收见 docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md §6）。
+//（docs/design/KAWASE_BACKDROP_BLUR_PROPOSAL.md §6 S1/S2/S3 验收场景；刷新
+// 解耦的验收见 docs/design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md §6）。
 //
 //   1. 全屏卡片墙（displayLayer = -5，边界以下）：彩色圆角卡片 + 文字，
 //      其中一行做 alpha 呼吸动画 → 模糊背景持续变化，验证链每帧更新；

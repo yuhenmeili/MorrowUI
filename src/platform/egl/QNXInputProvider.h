@@ -3,7 +3,7 @@
 // 帧首 poll() 只排空本地有界队列。采集与消费分离——QNX Screen 官方推荐的专用
 // 事件线程形态（Qt QPA 同款），消费面保持主线程、帧边界、批量不变。
 //
-// 带来的行为变化（road_map/QNX_EVENT_SYSTEM_COMPARISON.md §6 R1 方案 B）：
+// 带来的行为变化（analysis/QNX_EVENT_SYSTEM_COMPARISON.md §6 R1 方案 B）：
 // 1. 输入到达即唤醒主线程空闲等待（waitForEventLoopWakeup），空闲画面的触摸
 //    响应不再受 Engine 空闲节拍（waitForEvents 超时）限制；
 // 2. RenderingThread::requestRender 的 wakeEventLoop 契约在 QNX 上真正生效；

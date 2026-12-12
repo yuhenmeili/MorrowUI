@@ -1,7 +1,7 @@
 //
 // FontStatistics — 字体子系统累计统计（公共只读视图）。
 //
-// 见 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md §4.12。
+// 见 docs/design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md §4.12。
 // 全部计数在主线程写入；经 Engine::getFontStatistics() 只读暴露，
 // 并接入调试覆盖层（F3）。数值为自引擎启动起的累计值。
 //

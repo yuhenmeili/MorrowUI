@@ -24,7 +24,7 @@ PlatformSharedPtr PlatformFactory::create(const WindowInfo& info,
     (void)screenMode;
     if (!extraWindowInfos.empty()) {
         // Windows (GLFW) 平台暂不支持多窗口：extraWindowInfos 被忽略，
-        // 保持单窗口行为（见 docs/DUAL_DISPLAY_FEASIBILITY.md 实现记录）
+        // 保持单窗口行为（见 docs/design/DUAL_DISPLAY_FEASIBILITY.md 实现记录）
         LOG_W("extraWindowInfos ignored on GLFW platform: {} window(s) dropped",
               extraWindowInfos.size());
     }

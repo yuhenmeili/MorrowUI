@@ -1,6 +1,6 @@
 //
 // BackdropBlur — 毛玻璃 / acrylic 背景模糊组件（实现）。
-// 设计说明见 BackdropBlur.h 与 docs/road_map/KAWASE_BACKDROP_BLUR_PROPOSAL.md。
+// 设计说明见 BackdropBlur.h 与 docs/design/KAWASE_BACKDROP_BLUR_PROPOSAL.md。
 //
 
 #include "morrow/effects/BackdropBlur.h"

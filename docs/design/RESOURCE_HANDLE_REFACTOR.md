@@ -1,6 +1,6 @@
 # ResourceHandle 统一重构方案
 
-> **状态**: 方案已确认，待实施  
+> **状态**: 已实施（`66cdd21`，2026-07-17）。句柄定义现位于 `src/renderer/ResourceHandle.h`，自 `2cad321`（2026-12-12）起不在公共头  
 > **日期**: 2026-07-15  
 > **目标**: 将引擎前端所有 GPU 资源引用统一为整数 `ResourceHandle`，类似 Filament 的 `Handle<Hw*>` 体系。后端维护 GPU 资源注册表，前端对象仅持有 Handle（整数 ID），避免持有各种裸指针 / shared_ptr 到后端对象。
 

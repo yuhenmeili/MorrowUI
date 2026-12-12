@@ -305,7 +305,7 @@ engineOptions.screenMode = ScreenRenderMode::Mirror; // 默认值，可省略；
 | `src/platform/egl/EGLWindow.cpp` | **关键修复**：`beginRenderPass` 开头补每帧 `makeCurrent`（多窗口必需，单窗口被去重短路）；新增 `isWindowInited` / `getWindowSize` |
 | `src/core/Engine.h/.cpp` | `EngineOptions` 新增 `extraWindowInfos` / `screenMode`；`render()` 渲染段改为窗口循环 + mirror 分支（主窗口管线包在 RT 内）；新增 `getWindow()` / `getWindow(displayId)` / `windowCount()` 窗口门面访问（公共门面类 `include/morrow/Window.h`，内部实现类 `PlatformWindow`） |
 | `samples/MultiScreenDemo.cpp` | **新增**：双屏演示（副屏 1920×720 vs 主屏 1920×1080，演示 letterbox + 各屏独立清屏色），Mirror/Independent 可切换 |
-| `docs/road_map/DUAL_DISPLAY_FEASIBILITY.md` | 本节 |
+| `docs/design/DUAL_DISPLAY_FEASIBILITY.md` | 本节 |
 
 ### 8.3 行为说明与边界
 

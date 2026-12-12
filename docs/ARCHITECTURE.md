@@ -2,7 +2,7 @@
 
 ## 1. 文档范围
 
-本文描述 MorrowUI 的目标定位、当前核心架构、运行时数据流、线程边界和资源所有权。后续优化方向、性能路线与决策标准见 `performance/` 目录。
+本文描述 MorrowUI 的目标定位、当前核心架构、运行时数据流、线程边界和资源所有权。后续优化方向、性能路线与决策标准见 `road_map/` 目录。
 
 本文只保留：
 
@@ -425,7 +425,7 @@ Dirty 用于跳过不必要的布局、矩阵计算、几何更新和 GPU 数据
 能力（FontManager 以 pimpl 隐藏实现），不进入公共 API。
 
 文本渲染基于运行时生成的 SDF 字形图集（固定 1024² 分页，见
-docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md）：
+docs/design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md）：
 
 ```text
 addFonts 注册 ttf/otf
@@ -601,7 +601,7 @@ fence。桌面 GL ≥ 4.4 与 QNX（ES 3.2 目标）均为核心 API，无回退
   链不变，只动画采样混合因子。
 - **分段渲染**：分段边界取本帧全部模糊面片的最小 `displayLayer`。屏幕永远按
   "无模糊路径"直绘，模糊是屏幕内容的按需缓存（设计与实施记录见
-  [road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)）：
+  [design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)）：
 
   ```text
   （判脏时）与刷新区域相交的边界以下批次 → ½ 分辨率 backdrop RT（按区域 scissor）
@@ -725,7 +725,7 @@ CPU 几何数据变化时，通过 revision 或 Dirty 状态触发 VBO 更新。
 - **OES 外部纹理**：`Texture::setOESTextureData` 注入 EGLImage，纹理标记为
   `ImageType::OES`；GL 端以 `GL_TEXTURE_EXTERNAL_OES` 绑定，图像生命周期由
   生产方（多媒体线程 / 共享缓冲）持有，引擎侧维护 fence 感知的图像映射
-  （见 `road_map/OES_TEXTURE_FENCE_DESIGN.md`）。`MRImage` 检测到 OES 纹理
+  （见 `design/OES_TEXTURE_FENCE_DESIGN.md`）。`MRImage` 检测到 OES 纹理
   时自动切换 `image_oes` shader。典型用途：QNX pmem 共享缓冲零拷贝直显
   （`global_tools::loadPmemData`，见 PMemoryDemo）。
 - **视频流组件**：`MRVideoStreamPlayer` 面向 CPU 帧源——应用以
@@ -924,7 +924,7 @@ Window 是引擎内部对象（公共面无 Window 类型，默认单窗口）�
 窗口经 `EngineOptions::windowInfo`（公共 POD）配置；应用侧窗口能力（清屏色、
 帧尺寸、剪贴板、光标形状）经 Engine 公共 API；原生窗口句柄只进不出
 （不变量 17）。多窗口与嵌入式 Surface 留待需求出现时评估（见
-`performance/OPTIMIZATION_DIRECTIONS.md` 第 15 条）；届时每个
+`road_map/OPTIMIZATION_DIRECTIONS.md` 第 15 条）；届时每个
 Window 应保持独立的 Widget 根、BatchManager、viewport、RenderTarget 状态和
 输入目标范围。
 
@@ -1063,7 +1063,7 @@ Present
 14. 单线程与多线程路径应保持一致的渲染结果；
 15. 公共 API 头（`include/morrow/`）不得出现 GL/EGL/GLFW/glad 的类型、头文件、宏与
     平台宏分支；GL 后端仅 `renderer/device/` 与 `platform/` 实现可见（门禁 M1/M2，
-    `road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md` §8）；
+    `design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md` §8）；
 16. `gl*` 调用只允许存在于 `GLRenderDevice`、`GlResourceObjects`、
     `ShaderBinaryCache` 及其等价私有实现内；
 17. 原生窗口句柄只进不出：经 `WindowInfo` 注入，引擎不回吐可强转的窗口/表面句柄；
@@ -1084,7 +1084,7 @@ Present
     会被静默丢弃；合并批填充时的参数绑定护栏按 (layout, 参数) 限流告警（LOG_W）。
 23. 设备层之外的 GPU 删除只经 `GPUResourceDomain` 出口：设备存活时转发设备
     （单线程直通 / 多线程入队），关停后计数丢弃并告警；资源类析构不得直接经
-    全局服务取设备发删除（`road_map/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md` §3）。
+    全局服务取设备发删除（`design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md` §3）。
 24. 引擎关停走显式五阶段协议（停帧 → 释放资源所有者 → sync → 关停审计 →
     拆设备与上下文）；资源所有者（窗口 UI 树 / 批次池 / 静态图集 / 内建资源 /
     模糊链 / 字体 / 纹理管理器）必须在设备拆除前释放，进程级缓存不得持有

@@ -279,7 +279,7 @@ SceneNode3D 级局部 Dirty 更新。
 
 ### 18. 文本与字体 ✅（2026-12-10 更新）
 
-> 已按 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md 实施分页、异步生成、
+> 已按 docs/design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md 实施分页、异步生成、
 > 子区域上传与统计；文本布局结果缓存仍按需推进。
 
 已实现：~~未变化文本避免重新生成几何~~（MRLabel 双层脏标记 + Mesh revision 跳过链）、~~相同字体和 Atlas 的文本连续合批~~（BatchCompatibilityKey 包含 Shader + Texture 集合）、~~字形 Atlas 分页和回收~~（固定 1024² R8 分页按需增页，8 页满后按存活 Label 引用计数回收；单字 R8 约 3.2KB 子区域上传）、~~降低多语言和动态字号导致的 Atlas 抖动~~（新页不改变已有字形 UV，零重建）、~~记录字形上传、Atlas 命中和文本重建统计~~（FontStatistics + Engine::getFontStatistics + 调试覆盖层；字形生成移至工线程）。
@@ -373,10 +373,10 @@ model 数据仍能逐帧更新；SSBO 与标准路径画面一致。
 
 #### P2：SSBO 实例数据打包去字符串查找
 
-> 说明：本项编号属于 19 的性能优化清单，与 [SSBO_LAYOUT_AUTOMATION.md](SSBO_LAYOUT_AUTOMATION.md) 的
+> 说明：本项编号属于 19 的性能优化清单，与 [SSBO_LAYOUT_AUTOMATION.md](../design/SSBO_LAYOUT_AUTOMATION.md) 的
 > 分阶段编号（P0~P4）是两套不同体系，不冲突。
 
-SSBO 打包已按 [SSBO_LAYOUT_AUTOMATION.md](SSBO_LAYOUT_AUTOMATION.md) 的 P0~P3 重构（2026-08-05）：注册表 +
+SSBO 打包已按 [SSBO_LAYOUT_AUTOMATION.md](../design/SSBO_LAYOUT_AUTOMATION.md) 的 P0~P3 重构（2026-08-05）：注册表 +
 声明式字段绑定（`SSBOFieldBinding`）+ 类型安全的 Material 读取接口
 （`tryGetFloat` / `getVector4Or` / `tryGetVectorComponent`）+ 首次使用时的 shader
 reflection 布局校验。但每个实例仍通过 `materialProperty` 字符串查询 Material 的

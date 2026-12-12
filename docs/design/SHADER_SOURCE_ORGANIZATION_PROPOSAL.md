@@ -55,7 +55,7 @@
 
 ### 1.2 与 SSBO_LAYOUT_AUTOMATION.md 的关系
 
-`docs/SSBO_LAYOUT_AUTOMATION.md`（P0~P3 已落地）解决 **CPU 侧**问题：SSBO 布局注册、
+`docs/design/SSBO_LAYOUT_AUTOMATION.md`（P0~P3 已落地）解决 **CPU 侧**问题：SSBO 布局注册、
 声明式字段绑定、shader reflection 校验。本方案解决 **GLSL 源码侧**问题，并在其上
 更进一步：**统一实例布局**后，CPU 侧的 11 个 per-shader layout 注册收敛为 1 个，
 声明式绑定成为唯一的"属性名 → 槽位"映射来源，两端同时简化。

@@ -116,7 +116,7 @@ void QNXInputProvider::eventThreadLoop() {
 
         if (isUnhandledEventType(eventType)) {
             // POINTER/KEYBOARD 等在触摸-only 目标上有意丢弃，映射为需求驱动项
-            // （road_map/QNX_EVENT_SYSTEM_COMPARISON.md §3 P3-1）。
+            // （analysis/QNX_EVENT_SYSTEM_COMPARISON.md §3 P3-1）。
             LOG_I("screen event type={} not handled by QNXInputProvider", eventType);
             continue;
         }

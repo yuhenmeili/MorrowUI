@@ -211,7 +211,7 @@ add_library(${MORROW_LIB_NAME} STATIC ${MORROW_SRC})
 add_dependencies(${MORROW_LIB_NAME} morrow_generate_embedded_shaders)
 
 # M1 门禁：公共面（include/morrow 全量头）必须零 GLES/EGL/GL/GLFW 词汇
-# （docs/road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8）。
+# （docs/design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8）。
 file(GLOB_RECURSE MORROW_PUBLIC_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/include/morrow/*.h)
 add_custom_target(morrow_gate_public_api
@@ -273,7 +273,7 @@ target_link_libraries(${MORROW_LIB_NAME}
 # Phase 2 门禁（M2/M3/M4，M1 见上方 morrow_gate_public_api）
 #   M2 负向编译：仅凭公共 include 路径不得触及实现私有头
 #   （M3/M4 include 图门禁与 M5 一致性测试为临时验证设施，验证完成后已按评审移除）
-# 详见 docs/road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8。
+# 详见 docs/design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8。
 # ---------------------------------------------------------------------------
 file(WRITE "${CMAKE_BINARY_DIR}/gate_negative.cpp"
 "#include \"morrow/Engine.h\"

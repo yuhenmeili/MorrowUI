@@ -1,7 +1,7 @@
 //
 // BackdropBlurManager — 共享 Kawase 背景模糊链的帧编排器
 //（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5 / §6 S2；刷新解耦设计见
-// docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md）。
+// docs/design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md）。
 //
 // 帧结构由 BatchManager::renderBatches 驱动：
 //

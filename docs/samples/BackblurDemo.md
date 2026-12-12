@@ -1,9 +1,9 @@
 # BackblurDemo — Kawase 共享背景模糊与按需刷新
 
 对应源码：`samples/BackblurDemo.cpp`（编译目标同名）。
-设计文档：[KAWASE_BACKDROP_BLUR_PROPOSAL.md](../road_map/KAWASE_BACKDROP_BLUR_PROPOSAL.md)
+设计文档：[KAWASE_BACKDROP_BLUR_PROPOSAL.md](../design/KAWASE_BACKDROP_BLUR_PROPOSAL.md)
 （模糊链与分段渲染）、
-[BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](../road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)
+[BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](../design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)
 （按需刷新：帧结构反转、空间解耦、区域 RT）。
 
 ## 用途

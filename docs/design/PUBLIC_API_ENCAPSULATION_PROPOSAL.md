@@ -1,6 +1,6 @@
 # 对外接口封装提案：完全隐藏 OpenGL ES / EGL
 
-状态：方案定稿 v4（评审决策完成，可进入实施）
+状态：✅ 已实施（Phase 1 ~ 3 已于 2026-09-29 ~ 09-30 完成，逐 Phase 状态见 §9；Phase 0 基线见 [PUBLIC_API_LEAK_BASELINE.md](PUBLIC_API_LEAK_BASELINE.md)）
 日期：2026-09-29
 关联文档：`ARCHITECTURE.md`（架构不变量）、`RESOURCE_HANDLE_REFACTOR.md`（Hw 句柄）
 

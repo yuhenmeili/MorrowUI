@@ -438,7 +438,7 @@ B——另加空闲画面触摸按下→首帧响应、静止画面 CPU 占空�
 
 当前唯一动作:`QNXInputProvider.cpp` 的 `isUnhandledEventType` 处加两行注释,
 写明"POINTER/KEYBOARD 在触摸-only 目标上已知且有意丢弃,映射为需求驱动项
-(见 road_map/QNX_EVENT_SYSTEM_COMPARISON.md §3 P3-1)"。
+(见 analysis/QNX_EVENT_SYSTEM_COMPARISON.md §3 P3-1)"。
 
 ### R3:事件级时间戳(P2)
 

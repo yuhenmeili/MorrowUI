@@ -1,7 +1,7 @@
 //
 // GPUResourceDomain.h — GPU 资源域：设备层之外所有 GPU 删除命令的唯一出口。
 //
-// 方案 A 的核心组件（docs/road_map/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.2）：
+// 方案 A 的核心组件（docs/design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.2）：
 // "设备在：转发设备；已关停：计数并丢弃" 的判断逻辑只写在这一处，
 // 各资源类析构不再各自判空、不再静默跳过。
 //

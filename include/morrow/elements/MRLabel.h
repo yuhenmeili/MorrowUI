@@ -62,7 +62,7 @@ public:
     /// 设置允许显示的最大行数；0 表示不限制。
     void setMaxLines(int maxLines);
 
-    // 文字阴影（SDF 图集采样，见 docs/road_map/TEXT_SHADOW_DESIGN_PROPOSAL.md）
+    // 文字阴影（SDF 图集采样，见 docs/design/TEXT_SHADOW_DESIGN_PROPOSAL.md）
     /// 设置阴影颜色；alpha = 0 时关闭阴影（默认）。
     void setTextShadowColor(const Vector4& color);
 

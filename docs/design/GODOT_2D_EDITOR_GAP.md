@@ -6,7 +6,7 @@
 >
 > 关联文档:
 > - `docs/road_map/GODOT_2D_COMPONENT_GAP.md` —— 运行时**组件**层面对照 Godot 2D 的缺口(本文不重复其内容);
-> - `docs/road_map/EDITOR_DESIGN_PROPOSAL.md` —— 编辑器整体架构设计提案(本文在其之上做功能级差距细化);
+> - `docs/design/EDITOR_DESIGN_PROPOSAL.md` —— 编辑器整体架构设计提案(本文在其之上做功能级差距细化);
 > - `docs/ARCHITECTURE.md` —— 引擎与编辑器架构上下文。
 
 ## 1. 文档目的

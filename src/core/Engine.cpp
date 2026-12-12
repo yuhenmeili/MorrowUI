@@ -144,7 +144,7 @@ Engine::Engine(const EngineOptions& options) {
 }
 
 Engine::~Engine() {
-    // ── 显式关停协议（docs/road_map/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.3）──
+    // ── 显式关停协议（docs/design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.3）──
     // 五阶段，每阶段有后置条件；GPU 删除统一经 GPUResourceDomain 出口，
     // 顺序正确性由本协议保证，不再依赖散落的注释约定。
 

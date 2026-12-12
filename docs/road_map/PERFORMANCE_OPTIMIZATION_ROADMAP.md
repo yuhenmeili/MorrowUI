@@ -372,7 +372,7 @@ UIInstanceData 每实例 6 字段（`SSBOLayoutBuilder.h:32-50`），300 实例 
 
 **优化方向**：记录脏矩形（或脏字形列表合并 region），`updateSubTexture2D` 本就支持 x/y/w/h 局部更新（`RenderDeviceProxy.cpp:462-480`）。改动局部、收益直接。
 
-> **2026-12-10 实施**：按 [FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md](../road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md) 落地，范围扩大为"R8 镜像 + 脏矩形子区域上传（绑定时惰性上传）+ 固定分页 + 工线程异步生成"。T-1 曾随 M2 整体回撤，此次逐阶段独立验证合入。
+> **2026-12-10 实施**：按 [FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md](../design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md) 落地，范围扩大为"R8 镜像 + 脏矩形子区域上传（绑定时惰性上传）+ 固定分页 + 工线程异步生成"。T-1 曾随 M2 整体回撤，此次逐阶段独立验证合入。
 
 ### 8.2 量产预烘焙 SDF atlas（T-2）
 

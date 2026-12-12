@@ -83,7 +83,7 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
 
     // ---- 渲染所有批次 ----
     // 背景模糊（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.1；刷新解耦见
-    // docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md）：本帧存在活跃
+    // docs/design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md）：本帧存在活跃
     // 模糊面片时，边界以下内容属于模糊源。只有链需要重算时（判脏），才把与刷新
     // 区域相交的边界以下批次画进 backdrop RT 并跑链；clean 帧不碰 RT。
     // 屏幕路径与无模糊路径完全一致：背景直绘，模糊面片夹在边界以下与边界以上

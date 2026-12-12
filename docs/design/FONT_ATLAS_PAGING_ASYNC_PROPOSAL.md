@@ -4,8 +4,8 @@
 > **基线**：`dev` @ `c50abb4`（2026-12-08）；文中行号均以该提交为准
 > **日期**：2026-12-10
 > **承接**：
-> - [PERFORMANCE_OPTIMIZATION_ROADMAP.md](../performance/PERFORMANCE_OPTIMIZATION_ROADMAP.md)：T-1 字形上传脏矩形化（未实施，曾随 M2 整体回撤）、S-5 备注"扩容改为新增页而非全量重建"、T-2 量产预烘焙
-> - [OPTIMIZATION_DIRECTIONS.md](../performance/OPTIMIZATION_DIRECTIONS.md) 第 18 条与 [TextFont_Optimization_Status.md](../performance/TextFont_Optimization_Status.md) §2.1 / §2.5 / §2.6（Atlas 分页和回收、Atlas 抖动、统计，三项均为 ❌）
+> - [PERFORMANCE_OPTIMIZATION_ROADMAP.md](../road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md)：T-1 字形上传脏矩形化（未实施，曾随 M2 整体回撤）、S-5 备注"扩容改为新增页而非全量重建"、T-2 量产预烘焙
+> - [OPTIMIZATION_DIRECTIONS.md](../road_map/OPTIMIZATION_DIRECTIONS.md) 第 18 条与 [TextFont_Optimization_Status.md](../analysis/TextFont_Optimization_Status.md) §2.1 / §2.5 / §2.6（Atlas 分页和回收、Atlas 抖动、统计，三项均为 ❌）
 > - [TEXT_SHADOW_DESIGN_PROPOSAL.md](TEXT_SHADOW_DESIGN_PROPOSAL.md) §5.3：图集内存 / 上传量的缓解项"单通道 R8"
 
 ---

@@ -72,7 +72,7 @@ struct EngineOptions {
     /// 默认字体异步预读（与 EGL 初始化并行），关闭则回退同步读盘。
     bool asyncFontPreload = true;
     /// 已废弃：字形图集改为固定 1024² 分页（按需增页，不扩容不重建，
-    /// 见 docs/road_map/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md），该字段不再生效。
+    /// 见 docs/design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md），该字段不再生效。
     /// 保留字段以兼容既有配置代码，未来版本移除。
     int32_t fontAtlasInitialSize = 0;
     /// 字形工线程数（默认 2）：字形光栅化 + EDT 全部在工线程执行，主线程只做

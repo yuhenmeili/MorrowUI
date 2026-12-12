@@ -1,7 +1,7 @@
 //
 // BackdropBlurManager — 共享 Kawase 背景模糊链的帧编排器（实现）。
-// 设计说明见 BackdropBlurManager.h、docs/road_map/KAWASE_BACKDROP_BLUR_PROPOSAL.md 与
-// docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md。
+// 设计说明见 BackdropBlurManager.h、docs/design/KAWASE_BACKDROP_BLUR_PROPOSAL.md 与
+// docs/design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md。
 //
 
 #include "ui/effects/BackdropBlurManager.h"
@@ -42,7 +42,7 @@ constexpr uint64_t kHashSeed = 0xcbf29ce484222325ULL;
 // 面片输出的影响半径 = 各级 pass 采样足迹沿链累加：L0 8.5 / L1 25.5 / L2 67.5 px。
 // influence 取其上界（真实依赖范围）；render 在其上再留安全余量——外扩 ≥ 影响半径
 // 即正确：各级 pass 在区域边缘读到的上一级陈旧纹素只污染区域外圈，面片读不到。
-// 推导见 docs/road_map/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md §3.4。
+// 推导见 docs/design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md §3.4。
 constexpr float kInfluenceMargin[3] = {16.0f, 32.0f, 80.0f};
 constexpr float kRenderMargin[3] = {32.0f, 64.0f, 128.0f};
 // 渲染项屏幕矩形的外扩：吸收亚像素 / 包围盒误差。shader 内顶点位移的超出量由

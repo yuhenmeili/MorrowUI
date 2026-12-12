@@ -2,7 +2,7 @@
 
 状态：生效（Phase 3 契约固化产出）
 日期：2026-09-30
-关联：[road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md](road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md)（边界工程与门禁）、
+关联：[design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md](design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md)（边界工程与门禁）、
 [ARCHITECTURE.md](ARCHITECTURE.md) §14（架构不变量 15~19）
 
 本指南是外部集成方与应用开发者的唯一契约文档：如何接入、能用什么、不能用什么、
