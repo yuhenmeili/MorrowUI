@@ -34,7 +34,7 @@ std::shared_ptr<MRLabel> createLabel(const std::wstring& text, const std::string
 
 int main() {
     EngineOptions engineOptions;
-    engineOptions.multithread = false;
+    // engineOptions.multithread = false;
 
     // 主屏（窗口尺寸即镜像内容分辨率，建议取分辨率较大的一块屏）
     engineOptions.windowInfo.name = "PrimaryScreen";

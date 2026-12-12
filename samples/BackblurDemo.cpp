@@ -257,7 +257,7 @@ int main(int argc, char** argv) {
     const bool animateDynamicTexture = !staticBackground && !panelSlide;
 
     EngineOptions engineOptions;
-    engineOptions.multithread = false;
+    // engineOptions.multithread = false;
     engineOptions.maxFrames = maxFrames;
     engineOptions.debugOverlayVisible = showOverlay;
     engineOptions.backdropBlur = quality;

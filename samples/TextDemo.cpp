@@ -44,7 +44,7 @@ void addAlignmentSample(const Scene2DSharedPtr& scene, const std::string& fontNa
 
 int main() {
     EngineOptions engineOptions;
-    engineOptions.multithread = false;
+    // engineOptions.multithread = false;
     EngineSharedPtr engine = std::make_shared<Engine>(engineOptions);
 
     auto scene = engine->getWindow()->scene2D();
