@@ -4,12 +4,10 @@
 
 // Standard headers must come before windows.h (pulled in by tiny_gltf.h on MinGW).
 #include "GLTFLoader.h"
+#include "GltfThreadPool.h"
 #include "GpuTypes.h"
 
-#include <atomic>
 #include <cstring>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 #include "morrow/DriverEnums.h"
@@ -28,19 +26,33 @@ static GLTFMaterial parseMaterial(const tinygltf::Model& model, const tinygltf::
 static SamplerMinFilter toMinFilter(int filter);
 static SamplerMagFilter toMagFilter(int filter);
 
-// ---------------------------------------------------------------------------
-// 在途解析线程登记（4.4-4）：此前 detach——进程退出时线程可能仍在解析并
-// 访问已析构的静态对象。改为可 join：每个线程带完成标志，新任务入队时
-// 回收已完成线程（join 已完成线程立即返回），关停时 joinPending 全量汇合。
-// 主线程专用（loadAsync / joinPending 均由主线程调用），互斥只护登记表。
-// ---------------------------------------------------------------------------
 namespace {
-struct PendingGltfThread {
-    std::thread thread;
-    std::shared_ptr<std::atomic<bool>> done;
-};
-std::mutex g_gltfThreadsMutex;
-std::vector<PendingGltfThread> g_gltfThreads;
+
+void runAsyncLoad(std::string path, GLTFLoadCallback callback) {
+    std::shared_ptr<GLTFScene> scene;
+    std::string error;
+    try {
+        scene = parse(path, error);
+    } catch (const std::exception& e) {
+        LOG_E("GLTFLoader: async parse '{}' threw: {}", path, e.what());
+        error = e.what();
+        scene.reset();
+    } catch (...) {
+        LOG_E("GLTFLoader: async parse '{}' threw an unknown exception", path);
+        error = "unknown exception during glTF parse";
+        scene.reset();
+    }
+    if (callback) {
+        try {
+            callback(std::move(scene), error);
+        } catch (const std::exception& e) {
+            LOG_E("GLTFLoader: async callback for '{}' threw: {}", path, e.what());
+        } catch (...) {
+            LOG_E("GLTFLoader: async callback for '{}' threw an unknown exception", path);
+        }
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -48,35 +60,14 @@ std::vector<PendingGltfThread> g_gltfThreads;
 // ---------------------------------------------------------------------------
 
 void GLTFLoader::loadAsync(const std::string& path, GLTFLoadCallback callback) {
-    auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread t([path, callback = std::move(callback), done]() {
-        SetCurrentThreadName("morrow-gltf");
-        std::string error;
-        auto scene = parse(path, error);
-        callback(std::move(scene), error);
-        done->store(true, std::memory_order_release);
-    });
-    std::lock_guard<std::mutex> lock(g_gltfThreadsMutex);
-    // 回收已完成线程，长时运行的连续加载不累积
-    for (auto it = g_gltfThreads.begin(); it != g_gltfThreads.end();) {
-        if (it->done->load(std::memory_order_acquire)) {
-            it->thread.join();
-            it = g_gltfThreads.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    g_gltfThreads.push_back({std::move(t), std::move(done)});
+    GltfThreadPool::instance().submit(
+        [path, callback = std::move(callback)]() mutable {
+            runAsyncLoad(std::move(path), std::move(callback));
+        });
 }
 
 void GLTFLoader::joinPending() {
-    std::lock_guard<std::mutex> lock(g_gltfThreadsMutex);
-    for (auto& pending : g_gltfThreads) {
-        if (pending.thread.joinable()) {
-            pending.thread.join();
-        }
-    }
-    g_gltfThreads.clear();
+    GltfThreadPool::instance().joinAll();
 }
 
 std::shared_ptr<GLTFScene> GLTFLoader::loadSync(const std::string& path, std::string& outError) {

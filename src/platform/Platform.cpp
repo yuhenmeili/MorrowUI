@@ -227,6 +227,9 @@ void Platform::resolveInputTargets(const FrameStateSharedPtr& frameState) {
 
 void Platform::ensureRenderCapabilitiesInitialized() {
     RENDERINGTHREAD->debugDriver();
+    // 启动期预热纹理格式缓存：运行期首次加载 Basis/KTX2 纹理时不再以
+    // “查询命令”提交当前半帧（评估文档 10-4）。一次命令覆盖解码器会用到的格式。
+    RENDERINGTHREAD->warmupTextureFormatCache();
     if (m_ssboSupportPreset >= 0) {
         // 预设路径：车型/SoC 固定时跳过启动期的跨线程同步查询往返。
         m_isSSBOSupport = m_ssboSupportPreset != 0;

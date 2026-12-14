@@ -127,12 +127,21 @@ void GlyphWorker::Shutdown() {
 void GlyphWorker::WorkerLoop(int index) {
     const std::string threadName = "morrow-glyph" + std::to_string(index);
     SetCurrentThreadName(threadName.c_str());
-    // 每线程一份 stbtt_fontinfo 缓存（键 = 字体字节地址）与 EDT 暂存工作区。
+    // 每线程一份 stbtt_fontinfo 缓存与 EDT 暂存工作区。
+    // 缓存必须与字体字节的存活状态绑定：stbtt_fontinfo 内部保存 data 指针，
+    // 字体卸载后若新字体复用了同一个 vector 地址，旧条目会指向已释放内存。
+    // 因此缓存项只保留字体的 weak_ptr，并在命中时校验 owner 与 data 指针；
+    // 失效条目重新 stbtt_InitFont，不额外持有整份字体字节。
     // 必须是 WorkerLoop 的栈上对象而非 thread_local：MinGW GCC 13.1（posix
     // 模型）在同线程多个带析构 thread_local 的退出析构上崩溃（堆损坏，
     // 评估文档 4.1 R3）。栈对象随本函数返回即析构，早于 libstdc++ 的线程
     // 退出 TLS 清理，完全不依赖工具链对 thread_local 析构的支持。
-    std::unordered_map<const std::vector<unsigned char>*, stbtt_fontinfo> fontCache;
+    struct CachedFont {
+        std::weak_ptr<std::vector<unsigned char>> owner;
+        const unsigned char* data = nullptr;
+        stbtt_fontinfo info{};
+    };
+    std::unordered_map<const void*, CachedFont> fontCache;
     FontUtils::EdtWorkspace workspace;
     for (;;) {
         Task task;
@@ -155,18 +164,37 @@ void GlyphWorker::WorkerLoop(int index) {
         result.layoutEpoch = task.layoutEpoch;
         try {
             if (task.fontData && !task.fontData->empty()) {
-                auto it = fontCache.find(task.fontData.get());
-                if (it == fontCache.end()) {
+                const void* const cacheKey = task.fontData.get();
+                stbtt_fontinfo* cachedInfo = nullptr;
+                if (const auto it = fontCache.find(cacheKey); it != fontCache.end()) {
+                    const auto owner = it->second.owner.lock();
+                    if (owner && owner.get() == task.fontData.get() && it->second.data == task.fontData->data()) {
+                        cachedInfo = &it->second.info;
+                    }
+                }
+                if (!cachedInfo) {
+                    // 字体已卸载（weak_ptr 失效）或同一 vector 的数据已重分配：
+                    // 丢弃所有失效项后再按当前字体重建本条缓存。
+                    for (auto it = fontCache.begin(); it != fontCache.end();) {
+                        if (it->second.owner.expired())
+                            it = fontCache.erase(it);
+                        else
+                            ++it;
+                    }
                     stbtt_fontinfo info {};
                     if (!stbtt_InitFont(&info, task.fontData->data(), 0)) {
                         LOG_E("GlyphWorker: stbtt_InitFont failed for font {}", task.fontId);
                     } else {
-                        it = fontCache.emplace(task.fontData.get(), info).first;
+                        CachedFont& entry = fontCache[cacheKey];
+                        entry.owner = task.fontData;
+                        entry.data = task.fontData->data();
+                        entry.info = info;
+                        cachedInfo = &entry.info;
                     }
                 }
-                if (it != fontCache.end()) {
-                    const float scale = stbtt_ScaleForMappingEmToPixels(&it->second, DynamicFont::REFERENCE_FONT_SIZE);
-                    if (GenerateGlyphSdf(&it->second, scale, task.glyphIndex, task.cellW, task.cellH, task.glyphSdf,
+                if (cachedInfo) {
+                    const float scale = stbtt_ScaleForMappingEmToPixels(cachedInfo, DynamicFont::REFERENCE_FONT_SIZE);
+                    if (GenerateGlyphSdf(cachedInfo, scale, task.glyphIndex, task.cellW, task.cellH, task.glyphSdf,
                                          DynamicFont::SDF_SPREAD, DynamicFont::SDF_ONEDGE, DynamicFont::SDF_PIXEL_DIST_SCALE,
                                          result.bytes, &workspace)) {
                         result.success = true;

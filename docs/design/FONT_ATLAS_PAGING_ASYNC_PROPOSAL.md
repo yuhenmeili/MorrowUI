@@ -259,6 +259,7 @@ float sampleSdf(vec2 uv) {
 - **失败处理**：单个任务抛异常或返回失败不得拖垮线程——捕获后该字形标记 `Failed`（按不可见字形处理，只报一次错）。
 - **不访问任何渲染设备 API、材质、Mesh**，不持有 `DynamicFont` 的指针；在途任务只持有字体字节的 `shared_ptr`。
 - **线程数默认 2**：生成是纯 CPU 工作，开发机上 1 → 2 → 4 条线程接近线性（33–40 / 18–21 / 9.5–13 ms）。目标板核少，更多线程会与主线程、渲染线程争抢 CPU。
+- **实施后复核（2026-12-14）**：`fontCache` 的生命周期问题（`stbtt_fontinfo` 持有字体字节裸指针）已修复为 `weak_ptr` + 数据指针校验；`Enqueue()` 每批只调用一次 `notify_one()` 的批量唤醒问题按车机 Cluster 场景（同时显示 <100 字）暂缓。两项细节与复测方法见附录 D（对应 `THREADING_RESOURCE_HANDLE_ASSESSMENT.md` §10 的 10-1、10-2）。
 
 ### 4.7 主线程的两个帧挂点
 
@@ -428,6 +429,8 @@ FontManager::dispatchPendingRequests();             // ← 新增：本帧积累
 10. **GL 侧耗时未实测**：子区域 `glTexSubImage2D`、空数据 `glTexImage2D`（个别驱动可能有一次清零开销）、每次上传后的一次 `glGetError()`（`GLRenderDevice.cpp:387`）。
 11. **T-1 曾随 M2 回撤**，根因未定位（`PERFORMANCE_OPTIMIZATION_ROADMAP.md` §12）。M1 只动 `FontTexture` 与四处调用点，范围比当时更小，仍须单独验证后再进下一条。
 12. **容量上限**。存活 Label 引用的不同字形总数超过 8 页容量（≈2,400 个汉字）时会持续回收、重新生成（§4.8）。产品形态若属于长文本阅读类，应在集成前把 `FONT_PAGE_SIZE` / `FONT_MAX_PAGES` 这两个编译期常量调大一档，而不是上线后再调。
+13. **字形工线程的批量唤醒（暂缓）**。`GlyphWorker::Enqueue()` 当前只发 `notify_one()`，见附录 D.1；默认 2 线程时，首屏一次性入队的大批字形可能只由一条线程算完。车机 Cluster 场景暂不处理，后续批量文字场景再按附录 D.1 修复并重测。
+14. **字体缓存的生命周期（已修复）**。`WorkerLoop()` 的 `fontCache` 曾保存带字体字节裸指针的 `stbtt_fontinfo`；现改为 `weak_ptr` + 数据指针校验并清理失效项，见附录 D.2。
 
 ---
 
@@ -536,3 +539,60 @@ Step 0 基线截图对比待执行。
    `font.frag` 缺省防护（sdfScale 为 0 的灰盒隐患）、死代码清理
    （TextTexture / 桩接口 / `FontUtils.h` 失效引用）。屏幕空间 AA 带宽
    （fwidth）与显式 highp 未做，留待上板评估。
+
+## 附录 D：实施后复核补充（2026-12-14）
+
+复核基线 `dev` @ `7b7e378`，仅做源码走查；对应 `THREADING_RESOURCE_HANDLE_ASSESSMENT.md` §10
+的 10-1、10-2。当前实现的可观测性（`FontStatistics`）尚未包含每线程任务数与排队延迟，
+建议与下面的修复一并补上，作为复测依据。
+
+**实施状态（2026-12-14）**：D.2 已修复并随本轮落地；D.1 按车机 Cluster 场景（同时显示 <100 字）
+暂缓；D.3 观测项未实施。
+
+### D.1 单次批量入队只唤醒一条工线程
+
+【代码】`GlyphWorker::Enqueue()`（`src/fonts/GlyphWorker.cpp:78-94`）在把整批任务放入
+`m_queue` 后只调用一次 `m_cv.notify_one()`（`:93`）；`FontManager::dispatchPendingRequests()`
+每帧最多调用一次 `Enqueue()`（`src/fonts/FontManager.cpp:195-218`）。工线程被唤醒后，
+因为谓词 `m_stopping || !m_queue.empty()` 持续为真，会连续从队尾取任务直到队列为空
+（`GlyphWorker.cpp:137-149`），其余工线程不会因"还有任务"被显式唤醒。默认 `fontGlyphThreads = 2`
+时，同一帧产生的一批新字形（如首屏 CJK 文案）通常由一条线程串行处理。
+
+- **修复方向**：队列由空变非空（或入队数量大于当前可唤醒线程数）时改用 `notify_all()`；
+  默认线程数很小，惊群成本可忽略。若以后线程数增大，可改为按任务数唤醒或每线程独立信号量。
+- **影响**：不改变正确性，但会让 §4.6 的线程扩展结论在"单批任务"场景下不成立；需要重测。
+  修复时应把任务分配策略（目前从 `m_queue.back()` 弹出，LIFO）一并确认，避免持续入队时
+  老任务长期饥饿。
+- **验收建议**：一次 `Enqueue()` 100 个互不重复字形，统计每条工线程完成的任务数（在
+  `Result` 或统计结构里记录 worker index）。当前预期一条线程完成全部、另一条为 0；
+  修复后两条应均有任务。再与 `fontGlyphThreads = 0` 的同步耗时对比。
+
+### D.2 `fontCache` 中的 `stbtt_fontinfo` 指向字体字节
+
+【代码】`WorkerLoop()` 每线程维护 `std::unordered_map<const std::vector<unsigned char>*, stbtt_fontinfo> fontCache`
+（`GlyphWorker.cpp:135-136`），以 `task.fontData.get()` 为键，首次命中时
+`stbtt_InitFont(&info, task.fontData->data(), 0)` 后把值拷入缓存（`:158-168`）。
+`stbtt_fontinfo` 的 `data` 成员是".ttf file"指针（`src/extern/common/stb_truetype.h:716`）。
+`Task::fontData` 的 `shared_ptr` 只保证任务执行期间存活；任务结束后缓存中的指针仍然保留，
+且当前没有任何淘汰或字体代数校验。
+
+风险路径：应用运行中卸载一个字体 → 字体字节的最后一个 `shared_ptr` 释放 → 之后加载的新字体
+恰好在该地址分配新数据 → 旧键命中的 `stbtt_fontinfo` 指向已失效内存，生成的 SDF 可能是
+垃圾或触发越界读取。即便地址没有复用，缓存也会保留不再使用的条目。
+
+- **修复方向**：缓存项改存字体数据的 `weak_ptr`（不要强持有整份字体字节），每次命中前
+  `lock()` 校验，失效则重新初始化并替换条目；或给 `Task` 增加字体数据代次/epoch，缓存按
+  `(fontId, epoch)` 索引。键仍可用数据地址，但必须有失效校验。
+- **验收建议**：在字体增删场景中反复加载/卸载不同字体并重新请求字形；Debug/ASAN 构建下
+  运行，确认不读取已释放内存且字形结果与新字体一致。
+
+**已实施（2026-12-14）**：`GlyphWorker.cpp` 的每线程缓存改为 `CachedFont { weak_ptr owner;
+const unsigned char* data; stbtt_fontinfo info; }`，命中时同时校验 `weak_ptr` 存活与 `data`
+指针一致；失效项在重建缓存前清理，不再强持有字体字节。
+
+### D.3 建议补充的观测
+
+- 每线程累计处理任务数、当前排队任务数、任务从入队到完成的峰值/平均延迟；
+- 便于确认 D.1 的修复是否真的让两条线程并行，以及 `fontGlyphThreads` 在目标板上的收益拐点；
+- 与现有 `FontStatistics`（`include/morrow/FontStatistics.h`）一起经 `Engine::getFontStatistics()`
+  暴露，避免为目标板观察引入临时日志。

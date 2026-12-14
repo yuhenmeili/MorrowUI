@@ -3,6 +3,8 @@
 > **状态**：建议路线已实施（2026-12-12，dev 分支逐项提交 47da596…2cad321；
 > 各项状态见第 8 节，落地摘录见下方"实施记录"）。QNX 目标板验证（0' 阶段 5、
 > 4.5 帧深度跟手性、镜像模式 RT 栈）仍待上板。
+> **实施后复核**：2026-12-14 复核当前 HEAD，后续优化见第 10 节；其中 10-2~10-8
+> 已实施，10-1 按车机 Cluster 场景（<100 字）暂缓（不改变第 8 节已落地项的结论）。
 > **日期**：2026-12-11。初版基线 `dev` @ `3ac99a8`；**同日复核修订**，复核基线 `dev` @ `759f0c3`
 > （已含 `444416d` "GPUResourceDomain 单一出口 + 显式关停协议"，以及 `b851ac7`~`70f0000` 的字形图集
 > R8 分页 / 脏矩形上传 / 工线程异步生成）。复核之后又合入 `ee38afa`~`d898dd6`（字体特效、uniform
@@ -744,6 +746,52 @@ useTexture2D index=0 handle=1 cache=1 -> HIT(skip bind)                        �
    probes 纳入 CMake（`c8e5dd9`）。
 5. ~~`MORROW_RESOURCE_AUDIT_ASSERT` 是否接入测试构建？~~ **已决（2026-12-12）**：
    Debug 构建默认开启（显式缓存值优先），Release 系保持关闭（`c8e5dd9`）。
+
+---
+
+## 10. 实施后复核：后续优化候选（2026-12-14）
+
+复核基线：`dev` @ `7b7e378`。本节只做源码走查，不改写第 8 节已落地项的结论；
+新发现都不阻塞当前五阶段关停协议，也不要求现在就动第 5.4 节的句柄方案。
+
+| 编号 | 优先级 | 发现 | 位置 | 影响与建议 | 验证 |
+|---|---|---|---|---|---|
+| 10-1 | P1 性能 | **单次字形批量入队只显式唤醒一条工线程**：`Enqueue()` 每批只调一次 `notify_one()`；被唤醒线程会因"队列非空"继续循环把整批任务取完，其余线程通常保持休眠（直到下次 `Enqueue` 或偶然唤醒）。默认 2 线程时，首屏一次入队的大批字形通常按单线程速度生成。 | `src/fonts/GlyphWorker.cpp:78-94`（`notify_one` 在 `:93`）、`:127-149`；`src/fonts/FontManager.cpp:195-218`（每帧一次入队） | 队列由空变非空时改 `notify_all()`（线程数默认只有 2，惊群成本可忽略），或按任务数唤醒对应数量线程。改后需重新测"单批任务"场景；不能直接沿用 §4.6 的 1→2→4 线程扩展数据。 | 一次 `Enqueue` 100 个任务，统计每条线程完成数：当前通常一条处理全部、另一条为 0；修复后应两条都有任务。 |
+| 10-2 | P1 正确性 | **工线程字体缓存保留了指向字体字节的裸指针**：每线程的 `fontCache` 以 `fontData.get()` 为键保存 `stbtt_fontinfo`，该结构内部持有 `data` 指针（`stb_truetype.h:716`）；`Task` 只保证任务执行期间字体字节存活，任务结束后共享所有权可能释放，缓存条目却不会淘汰。字体被卸载、且新字体数据在相同地址分配时，命中旧缓存会读到失效指针。 | `src/fonts/GlyphWorker.cpp:135-136`、`:158-168`；`src/extern/common/stb_truetype.h:716` | 缓存项改为持有字体数据的 `weak_ptr`（或 `fontId` + 数据代次），每次命中校验存活，失效则重新 `stbtt_InitFont`；不要强持有整份字体字节（会额外常驻字体文件）。字体增删属于长时运行 HMI 的正常路径，建议在 open font/close font 用例中覆盖。 | 反复加载/卸载不同字体后再次请求字形；ASAN 下跑，或构造"旧数据释放后同地址分配新数据"的回归用例，确认不会读到旧字形。 |
+| 10-3 | P2 健壮性 | **GLTF 异步解析线程未捕获异常，且每次加载创建一条线程**：lambda 内 `parse()` 与用户回调都没有 try/catch，任一异常逃出 `std::thread` 会 `std::terminate`；`done` 在回调之后才置位，异常时永久为 false。线程数也没有上限，连续大量 `loadAsync` 会累积可 join 线程。 | `src/gltf/GLTFLoader.cpp:50-70`（线程体 `:52-58`、登记回收 `:59-69`） | 线程体用 try/catch 包住 `parse` 与 `callback`，用作用域守卫保证 `done` 一定置位；进一步用有界小线程池（或与 KTX2 解码共用，路线图 M-4）替代"每次加载一条线程"。4.4-4 只解决了"线程可 join"，这里补的是异常与并发上限。 | 注入会抛异常的回调与并发 50 次 `loadAsync`：进程不终止、`joinPending()` 能返回、线程数受控。 |
+| 10-4 | P1 正确性 | **运行时首次格式查询可能把当前帧截断**：`isTextureFormatSupported()` 首个查询走 `submitCurrentBufferAndAdvance()`，把当前已录制的半个命令缓冲直接当一批提交；渲染线程在 `executeFrame()` 结束后会无条件执行 `endSSBOFrame()` 与 `rollbackUnbalancedRenderTarget()`。而 `Texture::render()` 在材质绑定/绘制阶段遇到首次 `.basis`/`.ktx2` 纹理时会调用格式查询，因此该调用可能发生在帧中：SSBO 半帧 fence、活动 RT 被回滚、同一逻辑帧被拆成两批。若查询确实只发生在帧边界则无此问题，但当前调用链没有这个保证。 | `src/renderer/device/RenderDeviceProxy.cpp:490-514`、`:984-991`、`:1107-1113`；`src/renderer/resource/Texture.cpp:252-288`；`src/loader/BasisTextureLoader.cpp:89`、`src/loader/Ktx2TextureLoader.cpp:130` | 两条路可选：①启动/预加载阶段把需要的纹理格式一次性预查询（回退/压缩格式选择已知时完全可静态化），运行期只读缓存；②新增不占用环形槽的独立查询通道，或把纹理加载延后到帧边界。至少应在帧中调用路径加断言。首次查询本身还会阻塞主线程一次同步往返，预查询同时消除这次卡顿。 | 先给出一帧内首次绑定 `.basis`/`.ktx2` 的用例（该帧同时有 SSBO 批次与已绑定 RT），检查是否出现半帧 fence / RT 被回卷；修复后用同一用例对比渲染结果。 |
+| 10-5 | P2 性能 | **每帧上传回收列表的 vector 容量通常被移走**：`runCommand()`/单线程 `endFrame()` 把 `m_frameRecyclables`、`m_frameUBORecyclables`、`m_frameSSBORecyclables`、`m_framePixelRecyclables` 等 `std::move` 进 `PendingFrame`；下一次 `executeFrame()` 从已移空的 vector 开始重新 `push`，通常每帧都会重新分配。每帧有 VBO/UBO/SSBO 上传的场景会产生稳定的每帧堆分配。 | `src/renderer/device/RenderDeviceProxy.cpp:999-1000`、`:1122-1124`、`:1151-1156`；`src/renderer/device/RenderDeviceProxy.h:194-202` | 让 `PendingFrame` 走固定槽位/复用环，回收后把成员 vector 换回 `m_frame*Recyclables`；或让 `RecyclePool::release()` 接受引用并在归池后保留容器容量。改动仅限回收路径，先加一个"每帧上传 N 个对象"的分配计数对比即可确认收益。 | 在每帧都 `updateUBO`/`updateVBO` 的场景抓堆分配或 Tracy 分配计数，修复前后对比；功能/帧画面不变。 |
+| 10-6 | P3 可观测性 | **决策点 3 缺少目标板可用的句柄增长观测**：`ResourceRegistry` 只有 `m_next*Id` 原子计数与关停时的存活对象报告，阶段 4 审计不打印"累计分配到的最大 id / 表长度"。第 9 节把"先量目标板上的句柄增长速度再决定槽位复用"列为前提，目前只能靠调试器读私有成员。 | `src/renderer/device/ResourceRegistry.h:119-133`；`src/renderer/device/ResourceRegistry.cpp:25-40`、`:194-233`；决策见本文 §9 第 3 条 | 在阶段 4 审计或 `~ResourceRegistry` 报告里增加逐类型的 `nextId`、表长与峰值；调试覆盖层可显示当前表长。数据足够后再决定是否立项 5.4 的槽位复用 + generation，不建议在缺少数据时先改句柄 ABI。 | 目标板长时运行后从关停日志读取六类资源的 nextId/表长；与运行时长、页面切换次数对照。 |
+| 10-7 | P3 健壮性 | **"单生产者编码"只是约定，没有调试断言**：`RenderDeviceProxy` 的所有编码方法直接写 `m_commandBuffers[m_writeIdx]`，没有记录编码线程；未来若纹理解码/资源加载从工作线程调用 `RENDERINGTHREAD->...`，会静默破坏环形槽（与第 2.1 节线程表的"单生产者"假设相矛盾）。10-4 的同步查询路径也让"谁在编码"更容易变化。 | `src/renderer/device/RenderDeviceProxy.cpp:315`（`CMD_BUF` 宏）、`:984-991`；`src/renderer/device/RenderDeviceProxy.h:229-231` | 构造时记录主/编码线程 id，在 `pushNT` 路径或 `submitCurrentBufferAndAdvance()` Debug 断言当前线程一致（与 10-3 的线程池改造同批做最合适）。零 Release 开销。 | Debug 构建从工作线程调用一次 `updateTexture2D`/`submitCurrentBufferAndAdvance`，应触发断言而不是静默写坏槽。 |
+| 10-8 | P3 诊断 | **命令缓冲高水位只在析构时打印，溢出日志可能逐帧刷屏**：峰值 `highWaterMark()` 在 `~RenderDeviceProxy` 才汇总；Release 下 `endFrame()` 只要 `overflowed()` 就每帧 `LOG_E`。容量调优需要运行时知道接近上限，现场也不希望日志被刷满。 | `src/renderer/CommandBuffer.h:167-186`；`src/renderer/device/RenderDeviceProxy.cpp:350-361`、`:1007-1012` | 加一次性水位告警（例如达到容量的 75%/90% 各报一次，进程内一把闩）；溢出日志改为首次+周期性汇总。保留析构汇总不变。 | 调低 `commandBufferCapacity` 触发阈值，确认每次进程只打印一条阈值告警且溢出不再逐帧刷屏。 |
+
+**实施状态（2026-12-14）**：当前产品场景是车机 Cluster，最多同时显示不到 100 个字，字形性能不是瓶颈，
+因此 **10-1 暂缓**（仍保留为后续批量文字场景的候选）；**10-2~10-8 已实施**：
+
+- 10-2：`GlyphWorker` 的每线程 `fontCache` 改为 `weak_ptr` + 数据指针校验，命中时校验字体字节仍存活，
+  失效条目在重建前清理；不再强持有整份字体数据。
+- 10-3：`GLTFLoader` 改为固定 2 条工线程的有界线程池（独立为 `src/gltf/GltfThreadPool.h/.cpp`）；
+  解析与回调均在 worker 内 try/catch，`joinPending()` 等队列与在途任务完成后停止并 join，
+  join 期间新提交的任务会自动重启线程。
+- 10-4：`RenderDeviceProxy::warmupTextureFormatCache()` 在 `Platform::ensureRenderCapabilitiesInitialized()`
+  中以一条命令查询解码器会用到的 7 种格式并填缓存；运行期 `isTextureFormatSupported()` 只读缓存，
+  仅非常规格式保留带告警的懒查询路径。
+- 10-5：`PendingFrame` 改为可复用对象池，当前帧回收列表通过 `swap` 交接，容器容量跨帧保留。
+- 10-6：`ResourceRegistry::logAllocationStats()` 在阶段 4 审计（以及设备析构兜底）打印六类资源的
+  allocated/table 增长数据，进程内只打一次。
+- 10-7：`RenderDeviceProxy` 记录编码线程 id，Debug 下在编码入口和 `submitCurrentBufferAndAdvance()`
+  断言单生产者。
+- 10-8：`CommandBuffer` 达到 75%/90% 高水位各告警一次；连续溢出日志改为首帧 + 每 120 帧汇总。
+
+**验证（2026-12-14）**：MSYS2 clang64 Debug 构建 `morrow`、`DebugDemo`、`TextDemo`、`GLTFDemo` 通过；
+`DebugDemo --frames 10 --multithread` 与 `--frames 5` 单线程冒烟正常退出，日志可见格式缓存预热、
+阶段 4 句柄增长输出和关停水位输出；`GLTFDemo` 多线程模式成功加载 793 节点模型（8 秒冒烟后手动停止）。
+QNX 目标板、TextDemo 长跑与 GLTF 并发加载仍需上板/长测。
+
+**建议顺序**：先做 10-1 与 10-2（同一字形工线程子系统，10-2 是生命周期正确性问题，改动小且应立即修）；10-4 在任何"运行期首次加载 Basis/KTX2 纹理"的交互场景上线前处理；10-5 与 10-3 是性能/并发上限的增量；10-6~10-8 是低成本诊断，其中 10-6 是决策点 3 的前置数据。暂时不建议为了线程微优化去动 5.4 的句柄方案；路线图里的 R-1（uniform 名→整数槽位）与 S-6（启动任务并行化）仍是更大的单体杠杆，本文第 3、6 节已有依据。
+
+本节的字形工线程两项同步记入 [FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md](FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md) 附录 D；
+与路线图的交叉登记见 [PERFORMANCE_OPTIMIZATION_ROADMAP.md](../road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md) 第 14 节。
 
 ---
 

@@ -169,6 +169,7 @@ public:
 
     /// 关停审计：统计注册表内仍存活的 GPU 对象（应在渲染线程空闲时调用）
     uint32_t auditLiveGpuResources(const char* context) const {
+        m_registry.logAllocationStats(context);
         return m_registry.logLiveResources(context);
     }
 

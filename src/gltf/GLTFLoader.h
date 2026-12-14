@@ -28,7 +28,8 @@ namespace morrow {
 class GLTFLoader {
 public:
     /**
-     * Asynchronous load. The callback runs on an internal worker thread;
+     * Asynchronous load. The callback runs on an internal bounded worker pool
+     * (default 2 threads); parse/callback exceptions are contained there.
      * only CPU-side parsing should happen there. Forward scene/UI/GPU work to
      * the main thread before touching engine objects.
      */
@@ -53,4 +54,3 @@ public:
 } // namespace morrow
 
 #endif //MORROW_GUI_GLTFLOADER_H
-

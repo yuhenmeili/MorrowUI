@@ -27,6 +27,7 @@ ResourceRegistry::~ResourceRegistry() {
     // 正常流程资源应在关停协议阶段 2/3 全部销毁并经关停审计（阶段 4）确认；
     // 走到这里仍有残留，说明有对象绕过了关停协议（如进程级静态持有的前端
     // 对象），逐类型打印后统一回收，不再静默。
+    logAllocationStats("ResourceRegistry dtor (device teardown)");
     if (logLiveResources("ResourceRegistry dtor (device teardown)") > 0) {
         LOG_E("ResourceRegistry: leftover GPU objects are force-deleted at device teardown");
     }
@@ -230,6 +231,22 @@ uint32_t ResourceRegistry::logLiveResources(const char* context) const {
         total += entry.count;
     }
     return total;
+}
+
+void ResourceRegistry::logAllocationStats(const char* context) const {
+    if (m_allocationStatsLogged) {
+        return;
+    }
+    m_allocationStatsLogged = true;
+    LOG_I("{}: handle growth (allocated/table): texture2D {}/{}, vbo {}/{}, ubo {}/{}, "
+          "ssbo {}/{}, gpuProgram {}/{}, renderTarget {}/{}",
+          context,
+          m_nextTextureId.load(std::memory_order_relaxed) - 1, m_textures.size(),
+          m_nextVboId.load(std::memory_order_relaxed) - 1, m_vbos.size(),
+          m_nextUboId.load(std::memory_order_relaxed) - 1, m_ubos.size(),
+          m_nextSsboId.load(std::memory_order_relaxed) - 1, m_ssbos.size(),
+          m_nextProgramId.load(std::memory_order_relaxed) - 1, m_programs.size(),
+          m_nextRenderTargetId.load(std::memory_order_relaxed) - 1, m_renderTargets.size());
 }
 
 } // namespace morrow

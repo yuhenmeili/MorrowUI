@@ -108,6 +108,11 @@ public:
     /// 打印仍存活的 GPU 对象（类型 + 数量），返回总数；context 用于日志定位
     uint32_t logLiveResources(const char* context) const;
 
+    /// 打印每类句柄的累计分配数（nextId-1）与注册表长度（表长近似峰值）。
+    /// 决策点 3「先观察句柄增长速度再决定槽位复用」的目标板数据来源；
+    /// 进程内只打印一次（阶段 4 审计 / ~ResourceRegistry 二选一）。
+    void logAllocationStats(const char* context) const;
+
 private:
     template <typename T>
     static void ensureCapacity(std::vector<T*>& vec, uint32_t id) {
@@ -131,5 +136,6 @@ private:
     std::vector<GlSSBO*> m_ssbos;
     std::vector<GlProgram*> m_programs;
     std::vector<GlRenderTarget*> m_renderTargets;
+    mutable bool m_allocationStatsLogged = false;
 };
 } // namespace morrow
