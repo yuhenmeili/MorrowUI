@@ -120,6 +120,12 @@ VectorVariant Material::getVector(const std::string& name) const {
     return Vector4::ZERO;
 }
 
+void Material::removeVector(const std::string& name) {
+    if (m_vectorMap.erase(m_attributePrefix + name) > 0) {
+        ++m_uniformRevision;
+    }
+}
+
 void Material::setMatrix4(const std::string& name, const Matrix4& matrix) {
     const std::string key = m_attributePrefix + name;
     auto it = m_matrix4Map.find(key);
@@ -154,6 +160,12 @@ float Material::getFloat(const std::string& name) const {
         return it->second;
     }
     return 0.0f;
+}
+
+void Material::removeFloat(const std::string& name) {
+    if (m_floatMap.erase(m_attributePrefix + name) > 0) {
+        ++m_uniformRevision;
+    }
 }
 
 // ── 类型安全读取（P2：SSBO 字段绑定 / 声明式打包用）──

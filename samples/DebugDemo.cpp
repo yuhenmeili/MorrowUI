@@ -23,6 +23,7 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 #include "morrow/BatchStatistics.h"
 #include "morrow/Engine.h"
@@ -40,6 +41,7 @@ using namespace morrow::Math;
 int main(int argc, char** argv) {
     uint32_t maxFrames = 0;
     bool reportJson = false;
+    bool ninePatchAcceptance = false;
     bool enableRequestRender = false;
     bool showOverlay = false;
     bool multithread = false;
@@ -47,6 +49,10 @@ int main(int argc, char** argv) {
     std::string sceneDumpDir;
     for (int index = 1; index < argc; ++index) {
         if (std::strcmp(argv[index], "--report-json") == 0) {
+            reportJson = true;
+        } else if (std::strcmp(argv[index], "--nine-patch") == 0) {
+            // 九宫格合批验收场景（含 --report-json 输出与断言）
+            ninePatchAcceptance = true;
             reportJson = true;
         } else if (std::strcmp(argv[index], "--request-render") == 0) {
             enableRequestRender = true;
@@ -63,6 +69,7 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[index], "--help") == 0) {
             std::cout << "DebugDemo [options]\n"
                          "  --report-json                    print batch statistics JSON and assert batch acceptance\n"
+                         "  --nine-patch                     nine-patch batching acceptance scene (64 patch images -> 1 SSBO batch)\n"
                          "  --frames N                       stop after N frames\n"
                          "  --request-render                 on-demand rendering mode\n"
                          "  --multithread                    render on the dedicated render thread (default off)\n"
@@ -97,7 +104,62 @@ int main(int argc, char** argv) {
     // ssboBatches=1, standardBatches=4, drawCalls=5 ——
     // 10 张图片合并为 1 个 SSBO 批次；两个阴影材质各自成批（SDF 阴影走
     // 普通通道，renderItems 含阴影项）。
+    //
+    // --nine-patch 切换为九宫格验收场景：64 张同纹理九宫格图片
+    // （image_nine_patch，patch 参数各不相同）→ renderItems=64, batches=1,
+    // ssboBatches=1, drawCalls=1（NINE_PATCH_TEXTURE_PROPOSAL.md B4）。
     // ---------------------------------------------------------------------
+    if (ninePatchAcceptance) {
+        // 48x48 程序化切图（边框 8px），四角纯色便于目视核对
+        constexpr int textureSize = 48;
+        constexpr int patchInset = 8;
+        std::vector<unsigned char> patchPixels(static_cast<size_t>(textureSize * textureSize * 4), 255);
+        const unsigned char cornerColors[4][3] = {{210, 60, 60}, {70, 190, 90}, {70, 110, 230}, {235, 190, 60}};
+        for (int y = 0; y < textureSize; ++y) {
+            for (int x = 0; x < textureSize; ++x) {
+                const size_t index = (static_cast<size_t>(y) * textureSize + x) * 4;
+                const bool left = x < patchInset;
+                const bool right = x >= textureSize - patchInset;
+                const bool top = y < patchInset;
+                const bool bottom = y >= textureSize - patchInset;
+                if ((left || right) && (top || bottom)) {
+                    const int corner = (left ? 0 : 1) + (top ? 0 : 2);
+                    patchPixels[index + 0] = cornerColors[corner][0];
+                    patchPixels[index + 1] = cornerColors[corner][1];
+                    patchPixels[index + 2] = cornerColors[corner][2];
+                } else if (left || right || top || bottom) {
+                    const bool stripe = ((left || right ? y : x) / 4) % 2 == 0;
+                    patchPixels[index + 0] = stripe ? 250 : 120;
+                    patchPixels[index + 1] = stripe ? 250 : 120;
+                    patchPixels[index + 2] = stripe ? 250 : 130;
+                } else {
+                    const bool hatch = ((x + y) / 6) % 2 == 0;
+                    patchPixels[index + 0] = hatch ? 90 : 200;
+                    patchPixels[index + 1] = hatch ? 130 : 200;
+                    patchPixels[index + 2] = hatch ? 170 : 200;
+                }
+            }
+        }
+        const auto patchTextureData = std::make_shared<std::vector<unsigned char>>(std::move(patchPixels));
+        const auto patchTexture = Texture::create();
+        patchTexture->setTextureData(patchTextureData, textureSize, textureSize);
+
+        for (int index = 0; index < 64; ++index) {
+            auto image = MRImage::create();
+            image->setTexture(patchTexture);
+            // 每实例参数各不相同（横向平铺份数随列变化），验证实例化路径
+            image->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+            if (index % 2 == 1) {
+                image->setPatchAxisMode(NinePatchAxisMode::TILE_FIT, NinePatchAxisMode::STRETCH);
+            }
+            auto transform = image->getComponent<Transform>();
+            const int column = index % 8;
+            const int row = index / 8;
+            transform->setPosition(20.0f + column * 235.0f, 20.0f + row * 130.0f, 0.0f);
+            transform->setSize(215.0f, 110.0f);
+            scene->addChild(image);
+        }
+    } else {
     const auto textAtlas = Texture::create(ImageType::IMAGE);
     textAtlas->setImageUrl("assets/textures/img.bmp");
 
@@ -131,6 +193,7 @@ int main(int argc, char** argv) {
         shadow->setShadowColor(Vector4(0.0f, 0.0f, 0.0f, 0.5f));
     }
     scene->addChild(shadowedImage);
+    }  // !ninePatchAcceptance
 
     // Dump 按钮（Windows 主要触发方式）：点击 → Engine::writeSceneDump()。
     // --report-json 验收模式不加按钮，保持合批统计基准场景不变。
@@ -194,7 +257,13 @@ int main(int argc, char** argv) {
                   << "\"cacheMisses\":" << stats.cacheMissCount << ","
                   << "\"ssboSupported\":" << (frameState->isSSBOSupport ? "true" : "false") << "}" << std::endl;
 
-        if (frameState->isSSBOSupport &&
+        if (ninePatchAcceptance) {
+            if (frameState->isSSBOSupport &&
+                (stats.renderItemCount != 64 || stats.batchCount != 1 || stats.ssboBatchCount != 1 || frameState->drawCallCount != 1)) {
+                std::cerr << "DebugDemo nine-patch batch acceptance failed" << std::endl;
+                return 2;
+            }
+        } else if (frameState->isSSBOSupport &&
             (stats.renderItemCount != 14 || stats.batchCount != 5 || stats.ssboBatchCount != 1 || stats.standardBatchCount != 4 || frameState->drawCallCount != 5)) {
             std::cerr << "DebugDemo batch acceptance failed" << std::endl;
             return 2;

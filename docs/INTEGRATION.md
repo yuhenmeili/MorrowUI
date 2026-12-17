@@ -85,11 +85,11 @@ material->setFloat("u_alpha", 0.8f);
   setInt / setIntArray`；
 - 用户接触不到 GLSL 源码、program 句柄、uniform 位置与任何 GL 类型。
 
-**内置 shader 清单（v0.1.0，冻结只增不改）**：
+**内置 shader 清单（v0.2.0，冻结只增不改）**：
 
 | 分类 | 名字 | 使用方 |
 | --- | --- | --- |
-| 控件外观 | `button`、`texture_button`、`image_normal`、`default_color`、`default_image`、`progress_bar`、`shadow`、`font`、`font_shadow` | 按钮族、MRImage、图元、进度条、Shadow、文本 |
+| 控件外观 | `button`、`texture_button`、`image_normal`、`image_nine_patch`、`default_color`、`default_image`、`progress_bar`、`shadow`、`font`、`font_shadow` | 按钮族、MRImage（整图 / 九宫格）、图元、进度条、Shadow、文本 |
 | 动画与特效 | `bounce`、`anchor_point_scale`、`brake_pedal`、`flowing_light`、`frame_animation`、`gears_iris`、`gears_opening`、`gears_select`、`gears_shine`、`canvas_modulate`、`image_text_debug` | 对应 MR* 特效控件与调试叠加 |
 | 引擎内部 pass | `backdrop`、`backdrop_downsample`、`backdrop_kawase`、`backdrop_tint`、`image_oes`、`particle_cpu`、`particle_gpu`、`gltf_pbr`、`gltf_unlit`、`scene3d_display`、`text_postprocess` | 背景模糊链、OES 外部纹理、粒子、GLTF 材质、3D 显示、文本后处理（随控件/子系统自动使用） |
 
@@ -135,6 +135,7 @@ material->setFloat("u_alpha", 0.8f);
 | `MR3DSceneView::getLighting()/getIBL()` | `setSunLight/setAmbientLight/setIBL(FromDirectory)/clearIBL` 公共设置面 |
 | `SceneNode`（3D 场景节点） | 重命名为 `SceneNode3D`（`morrow/base/SceneNode3D.h`，域后缀与 `Transform3D`/`MeshRenderer3D` 一致）；2D 场景根为 `Scene2D` |
 | `Root2D` / `Engine::getRootWidget()` | 重命名为 `Scene2D` / `Engine::getScene2D()`（场景词汇统一：对象添加到 Scene；`Scene2D` ↔ `SceneNode3D` 分列 2D/3D 两棵树） |
+| `MRNinePatch`（九宫格复合控件） | 已删除（0.2 随 minor，评审决定）：九宫格并入 `MRImage`——`setPatchMargins` / `setPatchAxisMode` / `setPatchDrawCenter` / `getPatchMinimumSize`；编辑器 Image 节点 `inset` 属性，旧场景的 MRNinePatch 节点自动按 MRImage 加载 |
 | `renderer/device/*`、`platform/egl|wgl/*`、`BatchManager`、SSBO/反射、`OpenglUtils` | 无公共替代——引擎内部能力 |
 
 ## 6. API 演进策略

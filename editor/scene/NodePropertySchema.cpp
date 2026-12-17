@@ -109,10 +109,7 @@ const std::vector<PropertyDescriptor>* typeTable(const std::string& nodeType) {
     static const std::vector<PropertyDescriptor> image = {
         {"texture_asset", "TextureAsset", "", "Properties", "Source Image", true},
         {"rounding", "number", "0", "Properties", "Corner Radius", true, true, 0.0f, 50.0f, 1.0f},
-    };
-    static const std::vector<PropertyDescriptor> ninePatch = {
-        {"texture_asset", "TextureAsset", "", "Properties", "Source Image", true},
-        {"inset", "number", "12", "Properties", "Inset (4 Sides)", true, true, 0.0f, 100.0f, 1.0f},
+        {"inset", "number", "0", "Properties", "Nine-Patch Inset (4 Sides)", true, true, 0.0f, 100.0f, 1.0f},
     };
     static const std::vector<PropertyDescriptor> colorRect = {
         {"color", "Color", "Color(1.0, 1.0, 1.0, 1.0)", "Properties", "Color", true},
@@ -181,8 +178,9 @@ const std::vector<PropertyDescriptor>* typeTable(const std::string& nodeType) {
         return &label;
     if (nodeType == "MRImage")
         return &image;
+    // 兼容旧场景：MRNinePatch 已移除，九宫格并入 MRImage，沿用 image 属性表
     if (nodeType == "MRNinePatch")
-        return &ninePatch;
+        return &image;
     if (nodeType == "MRColor")
         return &colorRect;
     if (nodeType == "MRHSeparator" || nodeType == "MRVSeparator")

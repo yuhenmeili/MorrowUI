@@ -559,7 +559,7 @@ A → B → A
 - 标准路径：按普通 Uniform、VBO 和纹理接口提交；
 - 安全回退路径：无法正确实例化的对象保持顺序逐项绘制。
 
-SSBO 路径按控件族维护实例布局（Button、Image、Font、ProgressBar、
+SSBO 路径按控件族维护实例布局（Button、Image、NinePatchImage、Font、ProgressBar、
 TextureButton、Bounce、DefaultColor、DefaultImage 等 layout），shader 名称
 决定实例数据布局与提交方式；新增可实例化控件时同步扩展对应 layout，字段
 归位判定见不变量 22（参数绑定护栏对未登记参数限流告警）。

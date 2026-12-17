@@ -36,7 +36,6 @@
 #include "morrow/elements/MRLabel.h"
 #include "morrow/elements/MRLineEdit.h"
 #include "morrow/elements/MRMenuButton.h"
-#include "morrow/elements/MRNinePatch.h"
 #include "morrow/elements/MROptionButton.h"
 #include "morrow/elements/MRParallax2D.h"
 #include "morrow/elements/MRParallaxBackground.h"
@@ -233,8 +232,10 @@ std::shared_ptr<morrow::Widget> createNode(const morrow::editor::SceneNodeRecord
     }
     if (record.type == "MRColor")
         return morrow::MRColor::create();
+    // 兼容旧场景：MRNinePatch 已移除（九宫格并入 MRImage），按 MRImage 实例化；
+    // inset 属性在下方 MRImage 属性块转成 setPatchMargins
     if (record.type == "MRNinePatch")
-        return morrow::MRNinePatch::create();
+        return morrow::MRImage::create();
     if (record.type == "MRColorPicker")
         return morrow::MRColorPicker::create();
     if (record.type == "MRCheckBox")
@@ -618,33 +619,6 @@ bool applyProperty(const morrow::editor::SceneNodeRecord& record, const std::sha
         }
     }
 
-    if (auto ninePatch = std::dynamic_pointer_cast<morrow::MRNinePatch>(widget)) {
-        if (key == "texture_asset") {
-            if (value.empty() || !assets) {
-                ninePatch->setTexture(nullptr);
-                return true;
-            }
-            const auto* asset = assets->findById(value);
-            if (!asset || asset->type != "Texture" || !asset->error.empty()) {
-                ninePatch->setTexture(nullptr);
-                return true;
-            }
-            auto texture = morrow::Texture::create();
-            texture->setImageUrl(assets->resolveSourcePath(value).string());
-            ninePatch->setTexture(texture);
-            return true;
-        }
-        if (key == "inset") {
-            float inset = 12.0f;
-            if (!parseFloatInto(value, inset)) {
-                error = "property 'inset' must be a number";
-                return false;
-            }
-            ninePatch->setInset(inset);
-            return true;
-        }
-    }
-
     if (auto image = std::dynamic_pointer_cast<morrow::MRImage>(widget)) {
         if (key == "texture_asset") {
             if (value.empty()) {
@@ -663,6 +637,16 @@ bool applyProperty(const morrow::editor::SceneNodeRecord& record, const std::sha
             auto texture = morrow::Texture::create();
             texture->setImageUrl(assets->resolveSourcePath(value).string());
             image->setTexture(texture);
+            return true;
+        }
+        if (key == "inset") {
+            // MRNinePatch 移除后并入 MRImage 的四边 inset（源图像素）
+            float inset = 0.0f;
+            if (!parseFloatInto(value, inset)) {
+                error = "property 'inset' must be a number";
+                return false;
+            }
+            image->setPatchMargins(inset, inset, inset, inset);
             return true;
         }
         if (key == "rounding") {

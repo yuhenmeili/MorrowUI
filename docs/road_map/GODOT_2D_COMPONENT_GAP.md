@@ -47,7 +47,7 @@ MorrowUI 本质是 HMI/UI 引擎，因此本文**以 Control 为主**，Node2D �
 |---|---|---|
 | 未完成 | 环形/径向进度 | 仪表盘、电量圈、车速环。Godot 无独立 `ProgressRing` 节点，见第 6 节 |
 | 已完成 | 进度条 | 线性进度（音量、亮度、加载），对应 `MRProgressBar` |
-| 已完成 | NinePatchRect（9-slice） | 对应 `MRNinePatch`：单纹理按四边 inset 切 9 片（四角固定/边缘拉伸/中间填充），圆角/描边面板任意拉伸不变形；编辑器可直接创建（见 [GODOT_2D_EDITOR_GAP](../design/GODOT_2D_EDITOR_GAP.md) 阶段四），暂无独立 demo |
+| 已完成 | NinePatchRect（9-slice） | 并入 `MRImage`（原 `MRNinePatch` 独立控件已移除）：`setPatchMargins` / `setPatchAxisMode` / `setPatchDrawCenter`，shader 侧 UV 重映射，支持拉伸 / 平铺 / 整数平铺与中心区开关；编辑器 Image 节点 `inset` 属性（见 [NINE_PATCH_TEXTURE_PROPOSAL](NINE_PATCH_TEXTURE_PROPOSAL.md)） |
 | 已完成 | Slider / HSlider / VSlider | 滑杆（Range 基类），音量、座椅、空调调节，对应 `MRSlider` |
 | 已完成 | LineEdit（单行输入） | 对应 `MRLineEdit`，支持 placeholder、密码模式、最大长度和单行回车提交；`MRTextEdit` 已完善多行文本输入、换行、光标移动和删除编辑 |
 
@@ -89,7 +89,7 @@ Godot 4.x **没有**名为 `ProgressRing` 的独立节点（本文初稿曾误�
 
 ## 7. 建议落地顺序
 
-原清单中的 NinePatchRect、进度条、Slider、LineEdit 已分别由 `MRNinePatch`、`MRProgressBar`、`MRSlider`、`MRLineEdit` 落地（九宫格的实施记录见 [GODOT_2D_EDITOR_GAP](../design/GODOT_2D_EDITOR_GAP.md) 阶段四）。仍建议：
+原清单中的 NinePatchRect、进度条、Slider、LineEdit 已分别由 `MRImage` 九宫格（原 `MRNinePatch`，已并入）、`MRProgressBar`、`MRSlider`、`MRLineEdit` 落地（九宫格的设计与实施见 [NINE_PATCH_TEXTURE_PROPOSAL](NINE_PATCH_TEXTURE_PROPOSAL.md)）。仍建议：
 
 1. 环形/径向进度 —— 可复刻 `default_color` 的 shader，加环形/扇形裁剪（SDF 或角度 + 内外半径判别）；
 2. Line2D / Path2D + PathFollow2D —— 表盘刻度线、指针沿弧线摆动。

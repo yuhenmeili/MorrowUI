@@ -59,6 +59,11 @@ public:
 
     void setVector(const std::string& name, const Vector4& value);
 
+    /// 移除已设置的向量参数（不存在时无操作）。真正移除时递增 uniform 修订号。
+    /// 用于控件切换绘制路径后清理不再适用的参数（如九宫格关闭时的 patch* 参数），
+    /// 避免 SSBO 合批参数绑定护栏对未消费参数告警（不变量 22）。
+    void removeVector(const std::string& name);
+
     VectorVariant getVector(const std::string& name) const;
 
     void setMatrix4(const std::string& name, const Matrix4& matrix);
@@ -69,6 +74,9 @@ public:
     void setFloat(const std::string& name, float value);
 
     float getFloat(const std::string& name) const;
+
+    /// 移除已设置的浮点参数（不存在时无操作）。语义同 removeVector。
+    void removeFloat(const std::string& name);
 
     // ── 类型安全读取（SSBO 字段绑定 / 声明式打包用，P2）──
     // 缺失或类型不匹配时返回 false / 回退默认值，不抛 std::bad_variant_access。
