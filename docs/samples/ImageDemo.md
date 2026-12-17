@@ -1,7 +1,7 @@
 # ImageDemo
 
 - 对应源码：`samples/ImageDemo.cpp`
-- 编译目标：`ImageDemo`（窗口 1920×1440）
+- 编译目标：`ImageDemo`（窗口 1920×1080）
 - 拆分说明：批渲染统计验收 / 帧数限制 / 场景 dump 等调试能力已拆分至 [DebugDemo.md](DebugDemo.md)
 
 ## Demo 用途
@@ -10,7 +10,7 @@
 
 | 卡片 | 能力 | 关键 API |
 |---|---|---|
-| 圆角阶梯 × 图片墙合批 | 15 张同纹理图片：圆角 0→56 阶梯 + alpha 呼吸动画仍合并为 1 个 SSBO 批次 | `MRImage::setRounding` + `Material::setFloat("alpha")` + `Tween` |
+| 圆角阶梯 × 图片墙合批 | 10 张同纹理图片：圆角 0→56 阶梯 + alpha 呼吸动画仍合并为 1 个 SSBO 批次 | `MRImage::setRounding` + `Material::setFloat("alpha")` + `Tween` |
 | 纹理集与 UV 裁剪 | 图集按名取 region 并叠加圆角；取源图子区域放大（放大镜） | `MRImage::setTexture(atlas, name)` / `setScissor` |
 | 程序化纹理与阴影 | CPU 生成 RGBA 直接上屏；Shadow 柔光 / spread / 偏移投影 | `Texture::setTextureData` + `Shadow` 组件 |
 | 九宫格拉伸 | toast 切图（`bg_toast.png`，边框 8px）：静态拉伸 / 宽度动画 / 图集 split 自动启用 / 14×14 退化压缩 / 空心（中心区关闭） | `setPatchMargins` / `setPatchDrawCenter` |
@@ -25,11 +25,11 @@ cmake --build build --target ImageDemo --parallel 8
 
 ## 示例做了什么
 
-1. **圆角阶梯 × 图片墙合批**：15 张 `brickwall` 图片 5 列排布，`setRounding` 以
+1. **圆角阶梯 × 图片墙合批**：10 张 `brickwall` 图片 2 行 × 5 列排布，`setRounding` 以
    14px 步进从 0 递增——圆角由 `image_normal` shader 在片元阶段裁剪
    （`geomAttr.z`），改一个参数即得任意圆角；同一批图片由单个 `Tween` 按
    相位驱动 `setFloat("alpha")` 做波浪呼吸——alpha 是 SSBO 每实例属性，
-   动画不破坏合批，15 张图仍是 1 个批次。
+   动画不破坏合批，10 张图仍是 1 个批次。
 2. **纹理集与 UV 裁剪**：左侧三个图集 region（`atlas_speed.atlas`，.basis 页）
    按名显示并叠加圆角阶梯；右侧 `setScissor` 取 `car.png` 中心 25% 区域放大
    显示。注意 `setImageUrl` 在首次渲染该纹理时才同步解码，加载完成前
@@ -40,8 +40,8 @@ cmake --build build --target ImageDemo --parallel 8
    spread 4 外扩柔光与偏移 (12,12) 彩色投影——SDF 圆角软阴影走普通通道、
    outer-only 裁剪，可直接投在卡片上且不污染属主。
 4. **九宫格拉伸**：`assets/textures/bg_toast.png`（436×120 描边切图）边框 8px，
-   一张小图适配任意尺寸：静态拉伸 330×92、`Tween` 驱动的宽度动画
-   160→380（尺寸变化只更新 `displaySize` uniform，零几何重建、零参数重算）、
+   一张小图适配任意尺寸：静态拉伸、`Tween` 驱动的宽度动画
+   140→340（尺寸变化只更新 `displaySize` uniform，零几何重建、零参数重算）、
    图集路径自动启用（`nine_patch/bg_toast.atlas` 帧带 `split: 8,8,8,8`，
    `setTexture(atlas, name)` 读 split 自动开启九宫格，与手动 API 显示一致）、
    14×14 退化（控件小于边框之和时四角等比压缩，不裁切）、空心

@@ -170,8 +170,6 @@ std::shared_ptr<Texture> createTilePatchTexture() {
 
 int main() {
     EngineOptions engineOptions;
-    // 窗口加高到 1440：三行卡片（含两行九宫格）的排版空间
-    engineOptions.windowInfo.height = 1440;
     EngineSharedPtr engine = std::make_shared<Engine>(engineOptions);
 
     auto scene = engine->getWindow()->scene2D();
@@ -184,11 +182,12 @@ int main() {
     scene->addChild(createLabel(L"Image Showcase", 60.0f, 26.0f, 1800.0f, 54.0f, 36.0f));
     scene->addChild(createLabel(L"MRImage 能力展示：圆角 / 合批 / 图集 / 裁剪 / 阴影 / 程序化纹理 / 九宫格", 60.0f, 80.0f, 1800.0f, 36.0f, 20.0f));
 
-    constexpr float top = 140.0f;
-    constexpr float middle = 580.0f;
-    constexpr float bottom = 1020.0f;
+    // 1920×1080 三行排版：两行 330 高的能力卡 + 一行 210 高的九宫格平铺
+    constexpr float top = 130.0f;
+    constexpr float middle = 480.0f;
+    constexpr float bottom = 830.0f;
     constexpr float cardWidth = 880.0f;
-    constexpr float cardHeight = 420.0f;
+    constexpr float cardHeight = 330.0f;
     constexpr float left = 60.0f;
     constexpr float right = 980.0f;
 
@@ -204,21 +203,21 @@ int main() {
                                                 readFileBytes("assets/textures/frame_animation/atlas_speed.basis"), false);
 
     // ---------------------------------------------------------------------
-    // 1. 圆角阶梯 × 图片墙合批：15 张同纹理图片，一卡双功能点——
+    // 1. 圆角阶梯 × 图片墙合批：10 张同纹理图片（2 行 × 5 列），一卡双功能点——
     //    每列圆角递增（shader 圆角，无需预处理贴图），alpha 呼吸动画不断批
     // ---------------------------------------------------------------------
     scene->addChild(createCard(left, top, cardWidth, cardHeight));
-    addCardTitle(scene, L"圆角阶梯 × 图片墙合批", L"15 张同纹理图片：圆角 0→56 阶梯；alpha 呼吸仍合并为 1 个 SSBO 批次", left, top, cardWidth);
+    addCardTitle(scene, L"圆角阶梯 × 图片墙合批", L"10 张同纹理图片：圆角 0→56 阶梯；alpha 呼吸仍合并为 1 个 SSBO 批次", left, top, cardWidth);
     std::vector<std::shared_ptr<MRImage>> wallImages;
-    for (int index = 0; index < 15; ++index) {
+    for (int index = 0; index < 10; ++index) {
         const int column = index % 5;
         const int row = index / 5;
-        auto image = createImage(brickTexture, left + 50.0f + column * 164.0f, top + 110.0f + row * 100.0f, 144.0f, 88.0f);
+        auto image = createImage(brickTexture, left + 50.0f + column * 164.0f, top + 100.0f + row * 96.0f, 144.0f, 88.0f);
         image->setRounding(static_cast<float>(column) * 14.0f);
         wallImages.push_back(image);
         scene->addChild(image);
     }
-    scene->addChild(createLabel(L"每列圆角 0 / 14 / 28 / 42 / 56；alpha 是每实例属性，动画不影响合批", left + 50.0f, top + 390.0f, cardWidth - 100.0f, 28.0f, 16.0f));
+    scene->addChild(createLabel(L"每列圆角 0 / 14 / 28 / 42 / 56；alpha 是每实例属性，动画不影响合批", left + 50.0f, top + 294.0f, cardWidth - 100.0f, 28.0f, 16.0f));
     {
         // 呼吸动画：alpha 是 SSBO 每实例属性，动画不影响合批；
         // 循环由 Tween 架构保证（setLoop(-1) 无限循环）
@@ -247,18 +246,18 @@ int main() {
         image->setTexture(atlas, regionNames[index]);
         image->setRounding(static_cast<float>(index) * 14.0f);
         auto transform = image->getComponent<Transform>();
-        transform->setPosition(right + 40.0f + index * 150.0f, top + 110.0f, 0.0f);
-        transform->setSize(130.0f, 200.0f);
+        transform->setPosition(right + 40.0f + index * 104.0f, top + 100.0f, 0.0f);
+        transform->setSize(88.0f, 134.0f);
         scene->addChild(image);
     }
-    scene->addChild(createLabel(L"图集 region + 圆角 0 / 14 / 28", right + 40.0f, top + 320.0f, 440.0f, 28.0f, 16.0f));
+    scene->addChild(createLabel(L"图集 region + 圆角 0 / 14 / 28", right + 40.0f, top + 244.0f, 320.0f, 28.0f, 16.0f));
 
-    scene->addChild(createImage(carTexture, right + 520.0f, top + 120.0f, 150.0f, 150.0f));
-    auto zoomImage = createImage(carTexture, right + 700.0f, top + 105.0f, 165.0f, 165.0f);
+    scene->addChild(createImage(carTexture, right + 520.0f, top + 100.0f, 100.0f, 100.0f));
+    auto zoomImage = createImage(carTexture, right + 690.0f, top + 92.0f, 115.0f, 115.0f);
     zoomImage->setRounding(16.0f);
     scene->addChild(zoomImage);
-    scene->addChild(createLabel(L"原图", right + 520.0f, top + 278.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
-    scene->addChild(createLabel(L"setScissor 放大", right + 690.0f, top + 278.0f, 175.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+    scene->addChild(createLabel(L"原图", right + 520.0f, top + 206.0f, 100.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+    scene->addChild(createLabel(L"setScissor 放大", right + 685.0f, top + 206.0f, 125.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
     // setImageUrl 在首次渲染时才同步解码，加载完成前 getWidth()/getHeight() 为 0，
     // 直接计算 UV 会得到 NaN（采样变黑）。订阅 onLoaded，尺寸就绪后再应用裁剪。
     // 连接必须留在 main 作用域：Connection 析构即断开
@@ -276,7 +275,7 @@ int main() {
     addCardTitle(scene, L"程序化纹理与阴影", L"CPU 生成的 RGBA 经 setTextureData 直接上屏；Shadow 柔光 / 偏移投影", left, middle, cardWidth);
     {
         const auto proceduralTexture = createProceduralTexture();
-        auto shadowColor = createImage(proceduralTexture, left + 60.0f, middle + 110.0f, 190.0f, 190.0f);
+        auto shadowColor = createImage(proceduralTexture, left + 70.0f, middle + 100.0f, 150.0f, 150.0f);
         shadowColor->setRounding(18.0f);
         {
             auto shadow = shadowColor->addComponent<Shadow>();
@@ -285,8 +284,8 @@ int main() {
         }
         scene->addChild(shadowColor);
 
-        auto circleImage = createImage(proceduralTexture, left + 320.0f, middle + 110.0f, 190.0f, 190.0f);
-        circleImage->setRounding(95.0f);
+        auto circleImage = createImage(proceduralTexture, left + 350.0f, middle + 100.0f, 150.0f, 150.0f);
+        circleImage->setRounding(75.0f);
         {
             auto shadow = circleImage->addComponent<Shadow>();
             shadow->setShadowBlur(32.0f);
@@ -294,7 +293,7 @@ int main() {
         }
         scene->addChild(circleImage);
 
-        auto offsetImage = createImage(proceduralTexture, left + 590.0f, middle + 110.0f, 190.0f, 190.0f);
+        auto offsetImage = createImage(proceduralTexture, left + 630.0f, middle + 100.0f, 150.0f, 150.0f);
         offsetImage->setRounding(24.0f);
         {
             auto shadow = offsetImage->addComponent<Shadow>();
@@ -304,9 +303,9 @@ int main() {
         }
         scene->addChild(offsetImage);
 
-        scene->addChild(createLabel(L"柔光 blur 24", left + 60.0f, middle + 310.0f, 190.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
-        scene->addChild(createLabel(L"blur 32 + spread 4", left + 320.0f, middle + 310.0f, 190.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
-        scene->addChild(createLabel(L"偏移 (12,12) 投影", left + 590.0f, middle + 310.0f, 190.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(L"柔光 blur 24", left + 70.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(L"blur 32 + spread 4", left + 350.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(L"偏移 (12,12) 投影", left + 630.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
     }
 
     // ---------------------------------------------------------------------
@@ -319,30 +318,28 @@ int main() {
     auto patchBackdrop = MRColor::create();
     patchBackdrop->setColor(0.14f, 0.15f, 0.18f, 1.0f);
     patchBackdrop->setRounding(10.0f);
-    patchBackdrop->getComponent<Transform>()->setPosition(right + 24.0f, middle + 96.0f, -0.1f);
-    patchBackdrop->getComponent<Transform>()->setSize(cardWidth - 48.0f, 306.0f);
+    patchBackdrop->getComponent<Transform>()->setPosition(right + 24.0f, middle + 92.0f, -0.1f);
+    patchBackdrop->getComponent<Transform>()->setSize(cardWidth - 48.0f, 220.0f);
     scene->addChild(patchBackdrop);
 
-    auto patchStatic = createImage(toastTexture, right + 44.0f, middle + 120.0f, 330.0f, 92.0f);
+    auto patchStatic = createImage(toastTexture, right + 44.0f, middle + 104.0f, 300.0f, 72.0f);
     patchStatic->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
     scene->addChild(patchStatic);
-    scene->addChild(createPatchCaption(L"静态拉伸 330×92", right + 44.0f, middle + 218.0f, 330.0f));
 
-    auto patchHollow = createImage(toastTexture, right + 434.0f, middle + 120.0f, 330.0f, 92.0f);
+    auto patchHollow = createImage(toastTexture, right + 534.0f, middle + 104.0f, 300.0f, 72.0f);
     patchHollow->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
     patchHollow->setPatchDrawCenter(false);
     scene->addChild(patchHollow);
-    scene->addChild(createPatchCaption(L"空心（中心区关闭）", right + 434.0f, middle + 218.0f, 330.0f));
 
-    auto patchAnimated = createImage(toastTexture, right + 44.0f, middle + 268.0f, 160.0f, 92.0f);
+    auto patchAnimated = createImage(toastTexture, right + 44.0f, middle + 196.0f, 140.0f, 72.0f);
     patchAnimated->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
     scene->addChild(patchAnimated);
     {
         // 宽度动画：尺寸变化只更新 displaySize uniform，无几何重建、无参数重算
-        auto patchTween = Tween::create(160.0f, 380.0f, 2.0f);
+        auto patchTween = Tween::create(140.0f, 340.0f, 2.0f);
         patchTween->setLoop(-1);
         patchTween->setEase(EaseType::InOutQuad).onUpdate([patchAnimated](float value) {
-            patchAnimated->getComponent<Transform>()->setSize(value, 92.0f);
+            patchAnimated->getComponent<Transform>()->setSize(value, 72.0f);
         });
         patchTween->play();
         TweenManager::getInstance().addTween(patchTween);
@@ -353,22 +350,21 @@ int main() {
     auto patchAtlas = MRImage::create();
     patchAtlas->setTexture(splitAtlas, "toast");
     auto patchAtlasTransform = patchAtlas->getComponent<Transform>();
-    patchAtlasTransform->setPosition(right + 434.0f, middle + 268.0f, 0.0f);
-    patchAtlasTransform->setSize(260.0f, 92.0f);
+    patchAtlasTransform->setPosition(right + 534.0f, middle + 196.0f, 0.0f);
+    patchAtlasTransform->setSize(240.0f, 72.0f);
     scene->addChild(patchAtlas);
 
-    auto patchDegenerate = createImage(toastTexture, right + 724.0f, middle + 300.0f, 14.0f, 14.0f);
+    auto patchDegenerate = createImage(toastTexture, right + 790.0f, middle + 224.0f, 14.0f, 14.0f);
     patchDegenerate->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
     scene->addChild(patchDegenerate);
-    scene->addChild(createPatchCaption(L"宽度动画 160→380", right + 44.0f, middle + 366.0f, 330.0f));
-    scene->addChild(createPatchCaption(L"图集 split 自动启用", right + 434.0f, middle + 366.0f, 260.0f));
-    scene->addChild(createPatchCaption(L"14×14 退化压缩", right + 700.0f, middle + 366.0f, 150.0f));
+    scene->addChild(createPatchCaption(L"静态拉伸 / 空心（中心区关闭）/ 宽度动画 140→340 / 图集 split 自动启用 / 14×14 退化压缩",
+                                       right + 44.0f, middle + 284.0f, cardWidth - 88.0f));
 
     // ---------------------------------------------------------------------
     // 5. 九宫格平铺：TILE / TILE_FIT 横纵轴独立设置；四角纯色确认不变形，
     //    圆点图案的重复周期即平铺周期；整数平铺按份数取整、不出现截断
     // ---------------------------------------------------------------------
-    constexpr float tileRowHeight = 240.0f;
+    constexpr float tileRowHeight = 210.0f;
     scene->addChild(createCard(left, bottom, 1800.0f, tileRowHeight));
     addCardTitle(scene, L"九宫格平铺 setPatchAxisMode", L"边区与中心区按源尺寸重复平铺；TILE_FIT 份数取整不截断；横纵轴独立设置", left, bottom, 1800.0f);
     const auto tileTexture = createTilePatchTexture();
@@ -386,13 +382,13 @@ int main() {
         {L"双轴 TILE", NinePatchAxisMode::TILE, NinePatchAxisMode::TILE, 85.0f, 60.0f},
         {L"双轴 TILE_FIT", NinePatchAxisMode::TILE_FIT, NinePatchAxisMode::TILE_FIT, 85.0f, 60.0f},
     };
-    float tileX = left + 80.0f;
+    float tileX = left + 90.0f;
     for (const auto& tileCase : tileCases) {
-        auto image = createImage(tileTexture, tileX, bottom + 104.0f, tileCase.width, tileCase.height);
+        auto image = createImage(tileTexture, tileX, bottom + 96.0f, tileCase.width, tileCase.height);
         image->setPatchMargins(12.0f, 12.0f, 12.0f, 12.0f);
         image->setPatchAxisMode(tileCase.horizontal, tileCase.vertical);
         scene->addChild(image);
-        scene->addChild(createLabel(tileCase.label, tileX - 30.0f, bottom + 180.0f, tileCase.width + 60.0f, 24.0f, 14.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(tileCase.label, tileX - 30.0f, bottom + 168.0f, tileCase.width + 60.0f, 24.0f, 14.0f, HorizontalAlignment::CENTER));
         tileX += tileCase.width + 100.0f;
     }
 
