@@ -1,0 +1,9 @@
+atlas_bg_toast.png
+size: 436,120
+format: RGBA
+filter: linear,linear
+repeat: none
+toast
+  bounds: 0,0,436,120
+  split: 8,8,8,8
+  pad: 2,2,2,2

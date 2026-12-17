@@ -103,7 +103,14 @@ void MRImage::setTexture(TextureAtlasSharedPtr texture, const std::string& textu
             if (m_atlasRegion) {
                 m_meshFilter->setUVData(m_atlasRegion->getU(), m_atlasRegion->getV(), m_atlasRegion->getU2(), m_atlasRegion->getV2());
                 m_material->setTexture("texture", m_atlasRegion->getTexture());
-                // 源区域变化：重算九宫格（region 带 split 元数据时 Phase 2 自动启用）
+                // region 带 split 元数据时自动启用九宫格（.atlas 顺序
+                // left,right,top,bottom 转 API 顺序 left,top,right,bottom）；
+                // 之后显式调用 setPatchMargins 以用户值为准
+                if (m_atlasRegion->hasSplit()) {
+                    setPatchMargins(static_cast<float>(m_atlasRegion->getSplitLeft()), static_cast<float>(m_atlasRegion->getSplitTop()),
+                                    static_cast<float>(m_atlasRegion->getSplitRight()), static_cast<float>(m_atlasRegion->getSplitBottom()));
+                }
+                // 源区域变化：重算九宫格
                 m_patchSourceWidth = 0.0f;
                 m_patchSourceHeight = 0.0f;
                 m_patchMissingLogged = false;

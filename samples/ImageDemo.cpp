@@ -348,11 +348,21 @@ int main() {
         TweenManager::getInstance().addTween(patchTween);
     }
 
-    auto patchDegenerate = createImage(toastTexture, right + 460.0f, middle + 300.0f, 14.0f, 14.0f);
+    // 图集路径：.atlas 帧带 split 字段时 setTexture(atlas, name) 自动启用九宫格
+    auto splitAtlas = std::make_shared<TextureAtlas>("assets/textures/nine_patch/bg_toast.atlas", "assets/textures/nine_patch/");
+    auto patchAtlas = MRImage::create();
+    patchAtlas->setTexture(splitAtlas, "toast");
+    auto patchAtlasTransform = patchAtlas->getComponent<Transform>();
+    patchAtlasTransform->setPosition(right + 434.0f, middle + 268.0f, 0.0f);
+    patchAtlasTransform->setSize(260.0f, 92.0f);
+    scene->addChild(patchAtlas);
+
+    auto patchDegenerate = createImage(toastTexture, right + 724.0f, middle + 300.0f, 14.0f, 14.0f);
     patchDegenerate->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
     scene->addChild(patchDegenerate);
     scene->addChild(createPatchCaption(L"宽度动画 160→380", right + 44.0f, middle + 366.0f, 330.0f));
-    scene->addChild(createPatchCaption(L"14×14 退化压缩", right + 434.0f, middle + 366.0f, 330.0f));
+    scene->addChild(createPatchCaption(L"图集 split 自动启用", right + 434.0f, middle + 366.0f, 260.0f));
+    scene->addChild(createPatchCaption(L"14×14 退化压缩", right + 700.0f, middle + 366.0f, 150.0f));
 
     // ---------------------------------------------------------------------
     // 5. 九宫格平铺：TILE / TILE_FIT 横纵轴独立设置；四角纯色确认不变形，

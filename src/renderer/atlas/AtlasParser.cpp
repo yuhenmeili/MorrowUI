@@ -42,6 +42,19 @@ std::vector<std::string> splitEntry(const std::string& line) {
         lastMatch = comma + 1;
     }
 }
+
+// 帧扩展字段（split / pad 等）的数值解析：非数字分量按 0 处理，不让单个
+// 坏字段中断整个图集解析。
+int32_t toInt32(const std::string& text) {
+    if (text.empty()) {
+        return 0;
+    }
+    try {
+        return static_cast<int32_t>(std::stoi(text));
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
 }
 
 std::vector<int32_t> AtlasFrame::findValue(const std::string& name) const {
@@ -123,8 +136,19 @@ void AtlasParser::parseStream(std::istream& stream, bool flip, const std::string
             frame->page = page;
             frame->flip = flip;
             m_frames.emplace_back(frame);
+        } else if (frame) {
+            // 帧扩展字段（split / pad 等，libGDX/Spine 约定）：以 name + 数值
+            // 列表存入 names/values，经 AtlasFrame::findValue 与
+            // TextureRegion::findValue 读取（split 顺序 left,right,top,bottom）。
+            std::vector<int32_t> values;
+            values.reserve(entry.size() - 1);
+            for (size_t i = 1; i < entry.size(); ++i) {
+                values.emplace_back(toInt32(entry[i]));
+            }
+            frame->names.emplace_back(key);
+            frame->values.emplace_back(std::move(values));
         }
-        // 其余带冒号的头部字段（repeat/format/filter/pma 等）当前引擎不使用，忽略。
+        // 其余带冒号的页头字段（repeat/format/filter/pma 等）当前引擎不使用，忽略。
     }
 
     // 索引模式：帧按 index 升序排列。

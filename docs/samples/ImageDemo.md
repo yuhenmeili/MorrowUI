@@ -13,7 +13,7 @@
 | 圆角阶梯 × 图片墙合批 | 15 张同纹理图片：圆角 0→56 阶梯 + alpha 呼吸动画仍合并为 1 个 SSBO 批次 | `MRImage::setRounding` + `Material::setFloat("alpha")` + `Tween` |
 | 纹理集与 UV 裁剪 | 图集按名取 region 并叠加圆角；取源图子区域放大（放大镜） | `MRImage::setTexture(atlas, name)` / `setScissor` |
 | 程序化纹理与阴影 | CPU 生成 RGBA 直接上屏；Shadow 柔光 / spread / 偏移投影 | `Texture::setTextureData` + `Shadow` 组件 |
-| 九宫格拉伸 | toast 切图（`bg_toast.png`，边框 8px）：静态拉伸 / 宽度动画 / 14×14 退化压缩 / 空心（中心区关闭） | `setPatchMargins` / `setPatchDrawCenter` |
+| 九宫格拉伸 | toast 切图（`bg_toast.png`，边框 8px）：静态拉伸 / 宽度动画 / 图集 split 自动启用 / 14×14 退化压缩 / 空心（中心区关闭） | `setPatchMargins` / `setPatchDrawCenter` |
 | 九宫格平铺 | TILE / TILE_FIT 横纵轴独立设置与双轴平铺 | `setPatchAxisMode` |
 
 ## 运行方式
@@ -42,6 +42,8 @@ cmake --build build --target ImageDemo --parallel 8
 4. **九宫格拉伸**：`assets/textures/bg_toast.png`（436×120 描边切图）边框 8px，
    一张小图适配任意尺寸：静态拉伸 330×92、`Tween` 驱动的宽度动画
    160→380（尺寸变化只更新 `displaySize` uniform，零几何重建、零参数重算）、
+   图集路径自动启用（`nine_patch/bg_toast.atlas` 帧带 `split: 8,8,8,8`，
+   `setTexture(atlas, name)` 读 split 自动开启九宫格，与手动 API 显示一致）、
    14×14 退化（控件小于边框之和时四角等比压缩，不裁切）、空心
    （`setPatchDrawCenter(false)`，中心区丢弃）。切图描边为浅色，卡片内垫了
    深色 `MRColor` 面板保证边框可见——深色/浅色底展示九宫格时同理。
