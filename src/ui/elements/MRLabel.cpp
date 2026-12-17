@@ -477,9 +477,13 @@ void MRLabel::createTextMesh() {
             }
             if (glyph.state == GlyphState::Failed) continue;
 
-            // 渲染字符四边形（a_position.z 携带页号）
-            renderGlyphQuad(&glyph, currentX, baselineY, glyph.page, vertices, uvs, indices);
-            pageMask |= 1u << glyph.page;
+            // 渲染字符四边形（a_position.z 携带页号）。Ready 只表示无需等待
+            // 纹素：空格等不可见字形无单元，width = height = 0，只步进不出
+            // quad，也不登记页引用
+            if (glyph.width > 0.0f && glyph.height > 0.0f) {
+                renderGlyphQuad(&glyph, currentX, baselineY, glyph.page, vertices, uvs, indices);
+                pageMask |= 1u << glyph.page;
+            }
             currentX += glyph.advance + m_characterSpacing;
         }
     }

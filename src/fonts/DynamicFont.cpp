@@ -154,7 +154,9 @@ bool DynamicFont::RequestGlyph(int32_t codepoint, GlyphCache& cache) {
     stbtt_GetGlyphBitmapBox(&m_fontInfo, glyphIndex, cache.scale, cache.scale, &x0, &y0, &x1, &y1);
     glyph.advance = advance * cache.scale;
     if (x1 - x0 <= 0 || y1 - y0 <= 0) {
-        // 空格等不可见字符：无纹理内容，直接就绪
+        // 空格等不可见字符：无纹理内容，直接就绪。不装箱、不写几何与 UV，
+        // 记录里只留 advance，width = height = 0（FontGlyph 零默认值）——
+        // createTextMesh 据此不出 quad
         glyph.generated = true;
         glyph.state = GlyphState::Ready;
         cache.glyphs[codepoint] = glyph;

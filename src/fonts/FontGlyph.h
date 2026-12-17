@@ -11,6 +11,8 @@
 namespace morrow {
 // 字形生命周期：请求时即确定几何与 UV（Pending），工线程产出 SDF 后置 Ready；
 // 生成失败 / 页回收导致过期时置 Failed（按不可见字形处理，不重试）。
+// 空格等不可见字形无图集单元，请求时即置 Ready：记录里只有 advance 有效，
+// width = height = 0，Mesh 侧据此不出 quad。
 enum class GlyphState : uint8_t {
     Pending,
     Ready,
@@ -18,21 +20,23 @@ enum class GlyphState : uint8_t {
 };
 
 // 字符字形信息
+// 度量与 UV 字段带零默认值：不可见字形只写 codepoint / advance，其余保持 0，
+// 消费方不会读到未初始化的值。
 struct FontGlyph {
-    int32_t codepoint; // Unicode码点
-    float advance; // 水平步进
-    float bearingX; // 水平偏移
-    float bearingY; // 垂直偏移
-    float width, height; // 字形尺寸
+    int32_t codepoint = 0; // Unicode码点
+    float advance = 0.0f; // 水平步进
+    float bearingX = 0.0f; // 水平偏移
+    float bearingY = 0.0f; // 垂直偏移
+    float width = 0.0f, height = 0.0f; // 字形尺寸（不可见字形为 0）
 
     // 图集页与页内单元左上角（像素）；texCoord* 为按页尺寸归一化的 UV
     int32_t page = 0;
     int32_t cellX = 0;
     int32_t cellY = 0;
 
-    // 纹理坐标
-    float texCoordX, texCoordY; // 左下角
-    float texCoordWidth, texCoordHeight; // 宽高
+    // 纹理坐标（不可见字形无单元，保持 0）
+    float texCoordX = 0.0f, texCoordY = 0.0f; // 左下角
+    float texCoordWidth = 0.0f, texCoordHeight = 0.0f; // 宽高
 
     bool generated = false; // 字形记录有效（几何 / UV 已确定；空格等不可见字形也为 true）
     GlyphState state = GlyphState::Pending; // 纹理内容是否已写入页镜像
