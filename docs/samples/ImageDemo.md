@@ -63,7 +63,7 @@ cmake --build build --target ImageDemo --parallel 8
   `setPatchDrawCenter`、`getPatchMinimumSize()`。实现为 `image_nine_patch`
   shader 片元侧 UV 重映射，控件保持单 quad，平铺由着色器内取模完成，
   不依赖 wrap mode；设计见
-  [NINE_PATCH_TEXTURE_PROPOSAL](../road_map/NINE_PATCH_TEXTURE_PROPOSAL.md)。
+  [NINE_PATCH_TEXTURE_PROPOSAL](../design/NINE_PATCH_TEXTURE_PROPOSAL.md)。
 
 ### `Shadow`
 - SDF 圆角软阴影组件：复用属主的 MeshFilter/Transform，`shadow` shader 以

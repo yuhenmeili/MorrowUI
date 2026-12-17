@@ -151,6 +151,46 @@ int main() {
     scene->addChild(createLabel(L"MRTextureButton\nNormal / Hover / Pressed / Disabled", buttonPanelX + 30.0f, kPanelTop + 405.0f, buttonPanelW - 60.0f, 80.0f, 18.0f,
                                  HorizontalAlignment::CENTER));
 
+    // 九宫格按钮：深色垫板上展示（toast 切图描边为浅色）
+    auto patchStrip = MRColor::create();
+    patchStrip->setColor(0.14f, 0.15f, 0.18f, 1.0f);
+    patchStrip->setRounding(8.0f);
+    patchStrip->getComponent<Transform>()->setPosition(buttonPanelX + 16.0f, kPanelTop + 508.0f, -0.05f);
+    patchStrip->getComponent<Transform>()->setSize(buttonPanelW - 32.0f, 180.0f);
+    scene->addChild(patchStrip);
+    auto patchSectionLabel = createLabel(L"九宫格按钮 setPatchMargins", buttonPanelX + 30.0f, kPanelTop + 516.0f, buttonPanelW - 60.0f, 30.0f, 17.0f);
+    patchSectionLabel->setFontColor(0.82f, 0.85f, 0.9f, 1.0f);
+    scene->addChild(patchSectionLabel);
+
+    const auto patchControlTexture = Texture::create();
+    patchControlTexture->setImageUrl("assets/textures/bg_toast.png");
+    auto patchTextureButton = MRTextureButton::create();
+    patchTextureButton->setNormalTexture(patchControlTexture);
+    patchTextureButton->setHoverTexture(patchControlTexture);
+    patchTextureButton->setPressedTexture(patchControlTexture);
+    patchTextureButton->setFocusedTexture(patchControlTexture);
+    patchTextureButton->setDisabledTexture(patchControlTexture);
+    patchTextureButton->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    patchTextureButton->getComponent<Transform>()->setPosition(buttonPanelX + 30.0f, kPanelTop + 552.0f, 0.0f);
+    patchTextureButton->getComponent<Transform>()->setSize(170.0f, 52.0f);
+    auto patchTextureButtonClickConnection =
+        patchTextureButton->events().onClicked.connect(
+            [](BaseButton&) { LOG_I("nine-patch texture button clicked"); });
+    scene->addChild(patchTextureButton);
+
+    auto patchBgButton = MRButton::create();
+    patchBgButton->setText(L"九宫格背景", "default");
+    patchBgButton->setTextFontSize(18.0f);
+    patchBgButton->setTextColor(0.92f, 0.93f, 0.95f, 1.0f);
+    patchBgButton->setBackgroundImage(patchControlTexture);
+    patchBgButton->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    patchBgButton->getComponent<Transform>()->setPosition(buttonPanelX + 216.0f, kPanelTop + 552.0f, 0.0f);
+    patchBgButton->getComponent<Transform>()->setSize(170.0f, 52.0f);
+    auto patchBgButtonClickConnection =
+        patchBgButton->events().onClicked.connect(
+            [](BaseButton&) { LOG_I("nine-patch background button clicked"); });
+    scene->addChild(patchBgButton);
+
     // ---------------------------------------------------------------------
     // CheckBox / CheckButton / Toggle / RadioButton
     // ---------------------------------------------------------------------

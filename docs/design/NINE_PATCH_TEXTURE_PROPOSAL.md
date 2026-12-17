@@ -1,11 +1,11 @@
 # 九宫格纹理方案：片元侧 UV 重映射（Shader 侧设计）
 
-> 状态：**已评审通过，未实施** · 第 2 版（2026-12-17）。
+> 状态：**已实施（2026-12-17，Phase 0~3 落地；QNX 台架项待硬件）** · 第 2 版。
 > 评审结论见 §0.2；第 1 版的"`MRNinePatch` 保留为兼容封装"已被否决，改为移除（§4.6）。
+> 与评审稿的实现差异及验收记录见 §8 实施记录。
 > 代码基线：`dev` @ `dc3e9f1`。文中"现状"均经代码核实并给出 `file:line`；
 > 标注"推算"的数字来自代码走读，未在目标板上实测。
-> 算法与 Godot 4.8 `NinePatchRect` 同源，出处见 §3.2。实施后按
-> `docs/README.md` 的维护约定迁入 `design/`。
+> 算法与 Godot 4.8 `NinePatchRect` 同源，出处见 §3.2。
 
 ## 0. 结论速览（TL;DR）
 
@@ -733,14 +733,63 @@ B8 的补充：QNX 上 shader 二进制缓存默认开启（`include/morrow/Rend
 - [ ] 参数绑定护栏：合并批日志里没有九宫格相关的 `LOG_W`（G11）；
 - [ ] 性能：B3、B5~B10 在目标板实测并记录。
 
-### 7.4 落地后的文档同步
+### 7.4 落地后的文档同步（已完成）
 
-- `docs/road_map/GODOT_2D_COMPONENT_GAP.md:50、92`：九宫格一行的描述由"`MRNinePatch` 9 片"更新为新实现；
-- `docs/design/GODOT_2D_EDITOR_GAP.md:329`：阶段四的实施记录补一句"`MRNinePatch` 已移除，由 `MRImage` 九宫格替代"（记录本身保留）；
-- `docs/INTEGRATION.md:116`：迁移对照表增加 `MRNinePatch` 一行；`include/morrow/version.h` 升到 0.2.0；
-- `docs/ARCHITECTURE.md:562-565`：SSBO 路径的 layout 清单补 `image_nine_patch`；
-- `docs/samples/ImageDemo.md`：补九宫格卡片；
-- 本文迁入 `docs/design/` 并在抬头写明实施状态。
+- `docs/road_map/GODOT_2D_COMPONENT_GAP.md`：九宫格一行已更新为新实现；
+- `docs/design/GODOT_2D_EDITOR_GAP.md`：阶段四实施记录处已补移除注记（记录本身保留）；
+- `docs/INTEGRATION.md`：迁移对照表已增加 `MRNinePatch` 一行；`include/morrow/version.h` 已升到 0.2.0；
+- `docs/ARCHITECTURE.md`：SSBO 路径的 layout 清单已补 NinePatchImage / ButtonNinePatch；
+- `docs/samples/ImageDemo.md`、`docs/road_map/README.md`（待验证登记）：已同步。
+
+## 八、实施记录（2026-12-17）
+
+Phase 0 ~ 3 按 §7.1 分四笔提交落地（`880bb6c` / `70189f1` / `8083807` / 本笔）。
+
+### 8.1 与评审稿的实现差异
+
+1. **着色器统一（§4.9 的收窄）**：评审稿计划 `MRButton` 单独新增 shader。
+   实施时发现 `image_nine_patch.frag` 乘 `instanceColor()` 后即为按钮语义——
+   普通图片绑定默认 (1,1,1,1)（无变化），按钮绑定状态底色（悬停 / 按下 /
+   禁用染色照常生效）。因此**只有一个九宫格 shader**，映射函数与采样路径
+   全引擎一份拷贝；layout 两份：`NinePatchImageSSBOLayout`（MRImage /
+   MRTextureButton）与 `ButtonNinePatchSSBOLayout`（MRButton，color0 绑定
+   材质参数 `color`），layout 名不同（image_nine_patch / button_nine_patch）
+   天然不混批。
+2. **`Material::removeVector` / `removeFloat`（新增）**：控件回退到非九宫格
+   路径时清理 patch* / displaySize / useTexture 等不再适用的参数——SSBO
+   合批参数绑定护栏只认绑定表消费的参数，残留参数会告警（G11 的配套）。
+3. **`MRTextureButton` 的 `displaySize` 仅在九宫格激活时写入**：`texture_button`
+   布局的 geomAttr 只绑 alpha，静态写入 displaySize 同样会触发护栏。
+4. **`MRButton` 九宫格激活时背景网格不内缩**（§4.9 遗留的"映射基准"问题按
+   此落地）：网格改为全尺寸，`displaySize` 即网格尺寸，与
+   `image_nine_patch.vert` 的像素坐标推导对齐；回退普通路径时恢复 borderWidth
+   内缩。九宫格激活期间还会移除 `useTexture` 参数（该变体必有纹理）。
+5. **编辑器属性**：`MRImage` 节点增加 `inset`（四边同值，默认 0）；轴向模式
+   与中心区开关未入编辑器（需要时再加）。旧场景 `MRNinePatch` 节点按别名
+   实例化为 `MRImage`，`inset` 转四边边框。
+6. **ImageDemo 按评审意见重排**：五卡集中展示（一张卡片多个功能点），窗口
+   加高到 1440；九宫格素材用 `bg_toast.png`（436×120，边框 8px，拉伸卡片
+   垫深色 `MRColor` 面板保证浅色描边可见）；平铺卡片用程序化圆点切图
+   （24px 周期，四角纯色确认不变形）。
+
+### 8.2 桌面验收（Windows / GLFW，mingw）
+
+- 基础基准：DebugDemo `--report-json` 保持 14 items / 5 batches / 1 SSBO /
+  5 draws，普通图片路径零变化（G1）；
+- 九宫格批次：`DebugDemo --nine-patch` 64 张参数各异的九宫格图片
+  → 1 个批次 / 1 次 draw（B4 达标）；
+- 抓窗核对：拉伸 / 空心（中心区丢弃）/ 14×14 退化压缩 / 横纵平铺与双轴 /
+  图集 split 自动启用（与手动 API 显示一致）/ 控件接入（MRTextureButton
+  五态同图、MRButton 底色染色背景）；运行日志 0 error；
+- 运行期 shader 切换（开 → 关 → 再开）依赖 Phase 0 的 `setShader` 程序
+  重建修复，验证通过。
+
+### 8.3 待办（QNX 台架，随硬件执行）
+
+- Phase 0 台架项：`image_nine_patch` 变体（highp 声明、`discard`、新增
+  varying）在目标板驱动上编译运行；
+- B3 / B5 ~ B10 实测，B6 暂定值（0.5 ms）复核；
+- 已登记 `docs/road_map/README.md` §2 待验证。
 
 ## 附录 A：未采用的方案
 

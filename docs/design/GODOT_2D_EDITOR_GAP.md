@@ -326,7 +326,7 @@ Godot 运行时可在 Debugger 检视远程场景树并修改属性。MorrowUI �
 
 ### 阶段四收尾 / 阶段五二期 / 阶段六实施记录(2026-11-01,各阶段一次本地提交)
 
-- **阶段四收尾**:① `MRNinePatch` 九宫格——9 个 MRImage 象限复合实现(四角固定/边缘拉伸/中间填充),单纹理不同 UV 切片,**零渲染层改动**;进目录/schema/实例化器(texture_asset+inset),公共头登记 `cmake/morrow_public_entries.cmake`(M3 门禁要求)。② 场景切换器——视口顶栏 Scene 下拉,`m_openScenes` 会话缓存(上限 8)按规范化路径复用 EditorSession(含撤销历史),切回不丢状态;FileSystem Open Scene 共用该缓存。③ Basis 编码导入**暂缓**:src/extern 仅含 basisu transcoder(解码),PNG→Basis 压缩需引入 encoder 库。
+- **阶段四收尾**:① `MRNinePatch` 九宫格——9 个 MRImage 象限复合实现(四角固定/边缘拉伸/中间填充),单纹理不同 UV 切片,**零渲染层改动**;进目录/schema/实例化器(texture_asset+inset),公共头登记 `cmake/morrow_public_entries.cmake`(M3 门禁要求)。② 场景切换器——视口顶栏 Scene 下拉,`m_openScenes` 会话缓存(上限 8)按规范化路径复用 EditorSession(含撤销历史),切回不丢状态;FileSystem Open Scene 共用该缓存。③ Basis 编码导入**暂缓**:src/extern 仅含 basisu transcoder(解码),PNG→Basis 压缩需引入 encoder 库。(2026-12-17 注:`MRNinePatch` 控件已随九宫格纹理方案移除,九宫格并入 `MRImage`,编辑器 Image 节点 inset 属性,旧场景按别名加载;见 [NINE_PATCH_TEXTURE_PROPOSAL.md](NINE_PATCH_TEXTURE_PROPOSAL.md) §4.6、§8)
 - **阶段五二期**:轨道插值缓动——`AnimationTrack.interpolation`(linear/ease_in/ease_out/ease_in_out,序列化 track_N_interp,缺省不写),`sample` 对相邻键比例施加缓动;Dock 增加 Interp 循环切换按钮(作用于选中键帧所在轨道)。
 - **阶段六**:`CommandPalette`(Ctrl+P,新增 TOUCH_KEY_P)——中央弹出、过滤搜索(复用 legacy 键盘通道 "__palette__")、Enter 先过滤再执行首条、Esc/背景点击关闭、模态守卫(打开时吞掉指针与其余按键);命令集覆盖 Save/Undo/Redo/Build 系列/Import/吸附开关/清参考线/锁定/Focus/画布 Fit/调试覆盖层/快捷键清单。`printShortcuts` 完整快捷键清单输出到 Output。Output 子串过滤框("__logfilter__" 通道)。`InspectorPanel::cancelLegacyEdit` 公有化取消逻辑。
 

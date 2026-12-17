@@ -26,7 +26,6 @@
 | [OPTIMIZATION_DIRECTIONS.md](road_map/OPTIMIZATION_DIRECTIONS.md) | 性能优化方向与决策标准（第 1~19 条）。✅ 已完成、🔜 近期推进、⏸️ 需求驱动的候选 |
 | [PERFORMANCE_OPTIMIZATION_ROADMAP.md](road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md) | 车载轻量化专项路线图：启动速度与小规模场景运行速度。§4 总览表按 O / S / R / T / M / Q 编号并标注状态 |
 | [GODOT_2D_COMPONENT_GAP.md](road_map/GODOT_2D_COMPONENT_GAP.md) | 对照 Godot 2D 的组件缺口与建议落地顺序。§5 标注已完成 / 未完成 |
-| [NINE_PATCH_TEXTURE_PROPOSAL.md](road_map/NINE_PATCH_TEXTURE_PROPOSAL.md) | 九宫格纹理方案：片元侧 UV 重映射（已评审通过，未实施）。具名 shader `image_nine_patch` + `MRImage` 九宫格 API，`MRNinePatch` 移除；评审结论与分阶段计划见 §0.2、§7 |
 
 ## design/ — 已落地的设计与提案
 
@@ -42,6 +41,7 @@
 | [GPU_RESOURCE_LIFECYCLE_PROPOSAL.md](design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md) | GPU 资源生命周期治理：资源域 `GPUResourceDomain` 与显式关停协议（已实施，实施记录见 §9） |
 | [KAWASE_BACKDROP_BLUR_PROPOSAL.md](design/KAWASE_BACKDROP_BLUR_PROPOSAL.md) | Kawase 共享背景模糊链：分段渲染、三级半径、tint 降级（S1–S3 已实施） |
 | [OBJECTDB_ANALYZER_DESIGN.md](design/OBJECTDB_ANALYZER_DESIGN.md) | 运行时对象登记、快照与差异分析（轻量版已实施） |
+| [NINE_PATCH_TEXTURE_PROPOSAL.md](design/NINE_PATCH_TEXTURE_PROPOSAL.md) | 九宫格纹理：片元侧 UV 重映射。具名 shader `image_nine_patch` + `MRImage` 九宫格 API，`MRNinePatch` 移除（已实施，实施记录见 §8；QNX 台架项待硬件） |
 | [OES_TEXTURE_FENCE_DESIGN.md](design/OES_TEXTURE_FENCE_DESIGN.md) | OES 外部纹理 buffer 的生命周期设计（初版已实施，待硬件验证） |
 | [PUBLIC_API_ENCAPSULATION_PROPOSAL.md](design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md) | 对外接口封装：隐藏 OpenGL ES / EGL，公共面门禁与演进契约（Phase 1–3 已完成） |
 | [PUBLIC_API_LEAK_BASELINE.md](design/PUBLIC_API_LEAK_BASELINE.md) | 公共 API 泄漏基线（Phase 0 的记录） |

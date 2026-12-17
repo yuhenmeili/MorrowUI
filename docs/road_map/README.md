@@ -4,14 +4,13 @@
 
 ## 1. 路线图文档
 
-未完成条目直接看这几篇：
+未完成条目直接看这三篇：
 
 | 文档 | 范围 | 状态怎么看 |
 |---|---|---|
 | [OPTIMIZATION_DIRECTIONS.md](OPTIMIZATION_DIRECTIONS.md) | 性能优化方向清单第 1~19 条 | ✅ 已完成；🔜 近期推进（第 19 条）；⏸️ 需求驱动的候选，不属于短期计划 |
 | [PERFORMANCE_OPTIMIZATION_ROADMAP.md](PERFORMANCE_OPTIMIZATION_ROADMAP.md) | 启动速度与小规模场景运行速度 | §4 总览表逐项标注状态；§12 是实施顺序建议 |
 | [GODOT_2D_COMPONENT_GAP.md](GODOT_2D_COMPONENT_GAP.md) | 对照 Godot 2D 的组件缺口 | §5 表格的“已完成 / 未完成”；§7 是建议落地顺序 |
-| [NINE_PATCH_TEXTURE_PROPOSAL.md](NINE_PATCH_TEXTURE_PROPOSAL.md) | 九宫格纹理：片元侧 UV 重映射 | 抬头状态；§0.2 评审结论；§7.1 分阶段计划；§7.3 验收清单 |
 
 ## 2. 待验证
 
@@ -27,6 +26,7 @@
 | 毛玻璃刷新解耦 | 带「估算 / 待实测」标记的数字未在目标板验证 | [BACKDROP_BLUR_VIDEO_DECOUPLING 抬头](../design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md) |
 | QNX 事件线程 | 目标机交叉构建，触摸延迟与空闲功耗验收 | [QNX_EVENT_SYSTEM_COMPARISON §6 R1](../analysis/QNX_EVENT_SYSTEM_COMPARISON.md) |
 | 编辑器六个阶段 | 功能验证待人工测试 | [GODOT_2D_EDITOR_GAP 抬头](../design/GODOT_2D_EDITOR_GAP.md) |
+| 九宫格纹理 | QNX 台架编译 `image_nine_patch` 与 B3 / B5~B10 实测（B6 暂定值复核） | [NINE_PATCH_TEXTURE_PROPOSAL §8](../design/NINE_PATCH_TEXTURE_PROPOSAL.md) |
 
 ## 3. 已评审、暂不实施
 

@@ -6,7 +6,9 @@
 #include "morrow/base/Transform.h"
 #include "morrow/base/MeshFilter.h"
 #include "morrow/base/MeshRenderer.h"
+#include "renderer/resource/ssbo/layouts/ButtonNinePatchSSBOLayout.h"
 #include "renderer/resource/ssbo/layouts/ButtonSSBOLayout.h"
+#include <algorithm>
 #include <functional>
 
 namespace morrow {
@@ -88,6 +90,10 @@ void MRButton::setBackgroundImage(TextureSharedPtr texture) {
         m_backgroundColorPressed = Vector4(0.1f, 0.3f, 0.7f, 1.0f);
         m_backgroundColorDisabled = Vector4(0.5f, 0.5f, 0.5f, 0.5f);
     }
+    // 源纹理变化影响九宫格源尺寸
+    if (patchRequested()) {
+        m_patchDirty = true;
+    }
     updateVisualState();
     m_isBackgroundDirty = true;
 }
@@ -149,6 +155,87 @@ void MRButton::setCornerRadius(float radius) {
     }
 }
 
+// ── 九宫格背景 ──
+void MRButton::setPatchMargins(float left, float top, float right, float bottom) {
+    const Vector4 margins(std::max(0.0f, left), std::max(0.0f, top), std::max(0.0f, right), std::max(0.0f, bottom));
+    if (m_patchMargins == margins) {
+        return;
+    }
+    m_patchMargins = margins;
+    m_patchMissingLogged = false;
+    m_patchDirty = true;
+    requestRender("setPatchMargins");
+}
+
+void MRButton::setPatchAxisMode(NinePatchAxisMode horizontal, NinePatchAxisMode vertical) {
+    if (m_patchAxisH == horizontal && m_patchAxisV == vertical) {
+        return;
+    }
+    m_patchAxisH = horizontal;
+    m_patchAxisV = vertical;
+    m_patchDirty = true;
+    requestRender("setPatchAxisMode");
+}
+
+void MRButton::setPatchDrawCenter(bool drawCenter) {
+    if (m_patchDrawCenter == drawCenter) {
+        return;
+    }
+    m_patchDrawCenter = drawCenter;
+    m_patchDirty = true;
+    requestRender("setPatchDrawCenter");
+}
+
+Vector2 MRButton::getPatchMinimumSize() const {
+    return Vector2(m_patchMargins.x + m_patchMargins.z, m_patchMargins.y + m_patchMargins.w);
+}
+
+bool MRButton::patchRequested() const {
+    return m_patchMargins.x > 0.0f || m_patchMargins.y > 0.0f || m_patchMargins.z > 0.0f || m_patchMargins.w > 0.0f;
+}
+
+void MRButton::recalcPatch() {
+    m_patchDirty = false;
+    m_patchSourceWidth = 0.0f;
+    m_patchSourceHeight = 0.0f;
+    const bool imageUsable = m_hasBackgroundImage && m_backgroundTexture && m_backgroundTexture->getImageType() == ImageType::IMAGE;
+    if (patchRequested() && imageUsable) {
+        // 与首次绘制的解码是同一件事，把尺寸就绪提前到 update
+        m_backgroundTexture->prepare();
+        m_patchSourceWidth = static_cast<float>(m_backgroundTexture->getWidth());
+        m_patchSourceHeight = static_cast<float>(m_backgroundTexture->getHeight());
+    }
+    const bool active = patchRequested() && m_patchSourceWidth > 0.0f && m_patchSourceHeight > 0.0f;
+    if (active) {
+        // 九宫格路径：底色经 color0 槽位染色，useTexture 概念不适用
+        const float axisModes = static_cast<float>(static_cast<int>(m_patchAxisH) + 4 * static_cast<int>(m_patchAxisV));
+        m_material->setVector("patchMargins", m_patchMargins);
+        m_material->setVector("patchRegion", Vector4(0.0f, 0.0f, 1.0f, 1.0f));
+        m_material->setVector("patchParams", Vector4(m_patchSourceWidth, m_patchSourceHeight, axisModes, m_patchDrawCenter ? 1.0f : 0.0f));
+        m_material->setShader("image_nine_patch");
+        m_material->setSSBOLayout(std::make_shared<ButtonNinePatchSSBOLayout>());
+        m_material->removeFloat("useTexture");
+    } else {
+        m_material->removeVector("patchMargins");
+        m_material->removeVector("patchRegion");
+        m_material->removeVector("patchParams");
+        m_material->setShader("button");
+        m_material->setSSBOLayout(std::make_shared<ButtonSSBOLayout>());
+        m_material->setFloat("useTexture", m_hasBackgroundImage ? 1.0f : 0.0f);
+        if (patchRequested() && !m_patchMissingLogged) {
+            m_patchMissingLogged = true;
+            LOG_W("MRButton: patch margins set but background image unavailable, "
+                  "falling back to plain button background");
+        }
+    }
+    if (active != m_patchMaterialActive) {
+        // 背景网格在全尺寸（九宫格）与 borderWidth 内缩（普通路径）之间切换
+        m_patchMaterialActive = active;
+        m_isBackgroundDirty = true;
+    }
+    requestRender("patchState");
+}
+
 // 文本布局相关方法
 void MRButton::setTextAlign(HorizontalAlignment horizontal, VerticalAlignment vertical) {
     if (m_label) {
@@ -196,6 +283,11 @@ Vector2 MRButton::getPreferredSize() const {
 }
 
 void MRButton::update(FrameStateSharedPtr frameState) {
+    // 九宫格重算先于背景网格重建（网格内缩随九宫格路径切换）
+    if (m_patchDirty) {
+        recalcPatch();
+    }
+
     // 更新背景网格
     if (m_isBackgroundDirty) {
         createBackgroundMesh();
@@ -244,10 +336,13 @@ void MRButton::createBackgroundMesh() {
 
     const float halfW = size.x * 0.5f;
     const float halfH = size.y * 0.5f;
-    const float left = -halfW + m_borderWidth;
-    const float right = halfW - m_borderWidth;
-    const float top = halfH - m_borderWidth;
-    const float bottom = -halfH + m_borderWidth;
+    // 九宫格路径背景网格占满整个按钮（描边由切图自己提供）；
+    // 普通路径按 borderWidth 内缩
+    const float inset = m_patchMaterialActive ? 0.0f : m_borderWidth;
+    const float left = -halfW + inset;
+    const float right = halfW - inset;
+    const float top = halfH - inset;
+    const float bottom = -halfH + inset;
 
     // TL, TR, BR, BL in center-origin y-up local space
     m_backgroundVertices.emplace_back(left, top, 0.0f);

@@ -1,4 +1,4 @@
-// 九宫格单轴映射（docs/road_map/NINE_PATCH_TEXTURE_PROPOSAL.md §4.4）。
+// 九宫格单轴映射（docs/design/NINE_PATCH_TEXTURE_PROPOSAL.md §4.4）。
 // pixel: 控件内像素坐标（左上原点，y 向下）; drawPx: 控件该轴尺寸;
 // srcPx: 源区域该轴像素尺寸; marginBegin/marginEnd: 源图像素边框（未缩放）;
 // borderScale: 控件小于边框之和时四角等比压缩的系数（>= 1 时原尺寸）;
