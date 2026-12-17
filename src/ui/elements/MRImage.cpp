@@ -28,6 +28,22 @@ TextureSharedPtr defaultWhiteTexture() {
     return textureManager->getBuiltinWhiteTexture();
 }
 
+/// 按纹理类型选择内置 shader。图集重载此前不参与选择：从 OES 纹理切到
+/// 图集区域后材质会停留在 image_oes。
+void applyImageShaderByTextureType(const MaterialSharedPtr& material, const TextureSharedPtr& texture) {
+    if (!texture) {
+        material->setShader("image_normal");
+        return;
+    }
+    if (texture->getImageType() == ImageType::OES) {
+        material->setShader("image_oes");
+    } else if (texture->getImageType() == ImageType::TEXT) {
+        material->setShader("image_text_debug");
+    } else {
+        material->setShader("image_normal");
+    }
+}
+
 }  // namespace
 
 MRImageSharedPtr MRImage::create() {
@@ -62,6 +78,8 @@ void MRImage::setScissor(float x, float y, float width, float height) {
         float imageWidth = m_texture->getWidth();
         float imageHeight = m_texture->getHeight();
         m_meshFilter->setUVData(x / imageWidth, y / imageHeight, (x + width) / imageWidth, (y + height) / imageHeight);
+        // 按需渲染门控下必须显式请求渲染，否则运行期裁剪可能不上屏
+        requestRender("setScissor");
     } else {
         LOG_I("Can't set scissor, atlas texture is not supported");
     }
@@ -73,15 +91,7 @@ void MRImage::setTexture(TextureSharedPtr texture) {
     m_atlasRegion.reset();
     m_atlasRegionName.clear();
 
-    if (m_texture->getImageType() == ImageType::OES) {
-        m_material->setShader("image_oes");
-    } else if (m_texture->getImageType() == ImageType::TEXT) {
-        m_material->setShader("image_text_debug");
-    } else if (m_texture->getImageType() == ImageType::IMAGE) {
-        m_material->setShader("image_normal");
-    } else {
-        m_material->setShader("image_normal");
-    }
+    applyImageShaderByTextureType(m_material, m_texture);
     m_material->setTexture("texture", m_texture);
     requestRender("setTexture");
 }
@@ -95,6 +105,9 @@ void MRImage::setTexture(TextureAtlasSharedPtr texture, const std::string& textu
             if (m_atlasRegion) {
                 m_meshFilter->setUVData(m_atlasRegion->getU(), m_atlasRegion->getV(), m_atlasRegion->getU2(), m_atlasRegion->getV2());
                 m_material->setTexture("texture", m_atlasRegion->getTexture());
+                // 图集重载与整图路径同样参与 shader 选择与渲染请求
+                applyImageShaderByTextureType(m_material, m_atlasRegion->getTexture());
+                requestRender("setAtlasTexture");
             } else {
                 LOG_E("Can't find texture {} in atlas", textureName);
             }

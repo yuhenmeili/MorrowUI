@@ -26,6 +26,7 @@
 | [OPTIMIZATION_DIRECTIONS.md](road_map/OPTIMIZATION_DIRECTIONS.md) | 性能优化方向与决策标准（第 1~19 条）。✅ 已完成、🔜 近期推进、⏸️ 需求驱动的候选 |
 | [PERFORMANCE_OPTIMIZATION_ROADMAP.md](road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md) | 车载轻量化专项路线图：启动速度与小规模场景运行速度。§4 总览表按 O / S / R / T / M / Q 编号并标注状态 |
 | [GODOT_2D_COMPONENT_GAP.md](road_map/GODOT_2D_COMPONENT_GAP.md) | 对照 Godot 2D 的组件缺口与建议落地顺序。§5 标注已完成 / 未完成 |
+| [NINE_PATCH_TEXTURE_PROPOSAL.md](road_map/NINE_PATCH_TEXTURE_PROPOSAL.md) | 九宫格纹理方案：片元侧 UV 重映射（已评审通过，未实施）。具名 shader `image_nine_patch` + `MRImage` 九宫格 API，`MRNinePatch` 移除；评审结论与分阶段计划见 §0.2、§7 |
 
 ## design/ — 已落地的设计与提案
 

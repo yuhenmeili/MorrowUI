@@ -258,9 +258,17 @@ void Material::setShader(const std::string& shaderName) {
     if (m_shaderName != shaderName) {
         m_shaderName = shaderName;
         loadShader();
+        // 换名后源码已变：作废两个已编译程序，下次 apply / applyBatch 按新源码
+        // 重建。此前只重载源码不重建，绘制过的材质会一直用旧 program（运行期
+        // 换 shader 的现有路径：MRImage::setTexture 的纹理类型切换）。
+        // 删除经 GPUResourceDomain 出口（不变量 23）；命令 FIFO 保证删除晚于
+        // 旧 program 的全部使用命令，重建后新句柄不与在飞命令冲突。
+        GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
+        GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
+        m_gpuState->shader = HwGPUProgram{};
+        m_gpuState->batchShader = HwGPUProgram{};
         ++m_batchCompatibilityRevision;
         ++m_uniformRevision;
-        // LOG_I("set shader {}", shaderName);
     }
 }
 
