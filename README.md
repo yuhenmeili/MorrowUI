@@ -7,7 +7,7 @@ _A cross-platform 3D GUI framework for automotive cockpits._
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)](docs/INTEGRATION.md)
 [![CMake](https://img.shields.io/badge/CMake-%E2%89%A53.10-064F8C?logo=cmake&logoColor=white)](#build-instructions)
 [![Platform](https://img.shields.io/badge/Platform-QNX%20%7C%20Windows%20%7C%20Linux-2D6CDF)](#platform-support)
-[![License](https://img.shields.io/badge/License-MIT-3FB950)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-3FB950)](LICENSE)
 
 ### ▶ [MORROW Showreel — Live Demo Gallery](https://yuhenmeili.github.io/videos/?cat=morrowui)
 
@@ -234,4 +234,4 @@ The FPS / batch-statistics overlay is compiled in by default but starts hidden:
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)

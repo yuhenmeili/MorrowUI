@@ -1,6 +1,6 @@
 # 轻量跨平台 3D GUI 引擎 MorrowUI：架构设计与性能工程实践
 
-> **开源地址：[github.com/yuhenmeili/MorrowUI](https://github.com/yuhenmeili/MorrowUI)** —— C++17 / MIT 协议，示例即文档，欢迎 Star 与 Issue 交流。
+> **开源地址：[github.com/yuhenmeili/MorrowUI](https://github.com/yuhenmeili/MorrowUI)** —— C++17 / Apache-2.0 协议，示例即文档，欢迎 Star 与 Issue 交流。
 
 做车载座舱 HMI 的工程师大概都有类似的体会：新一代车型的设计稿里，3D 车模、动态光影、玻璃拟态面板、多层转场动效几乎成了标配，而交付目标是一块跑 QNX 的车规屏幕，验收标准写着"满帧、不卡、可长时间运行"。手头的选项却很尴尬——商业 HMI 框架授权不便宜，渲染管线想加私有优化也难；通用游戏引擎在车机上体量偏大，帧时间的可预期性不够；传统 2D UI 框架则根本撑不起 3D 内容。这个空档就是我们启动 MorrowUI 的原因：一套轻量、跨平台、2D/3D 混合渲染的 GUI 引擎，QNX 是重点目标平台，但绝不是唯一平台。它不是现成框架的套壳，也不是从游戏引擎裁剪出来的版本——渲染管线、资源加载、文本、窗口与输入适配全部自己实现，外部依赖只有 stb、tinygltf、basis_universal 这类小型库。
 
