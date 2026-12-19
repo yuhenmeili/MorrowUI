@@ -5,6 +5,7 @@
 #include "OffscreenRenderTarget.h"
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "GpuTypes.h"
 
 namespace morrow {
@@ -23,12 +24,13 @@ void OffscreenRenderTarget::resize(int32_t w, int32_t h) {
 }
 
 void OffscreenRenderTarget::destroy() {
+    // 删除统一经资源域出口（方案 A）：设备存活则转发，引擎已关停则计数丢弃。
     if (m_renderTarget.isValid()) {
-        RENDERINGTHREAD->deleteRenderTarget(m_renderTarget);
+        GPUResourceDomain::current().deleteRenderTarget(m_renderTarget);
         m_renderTarget = HwRenderTarget{0};
     }
     if (m_colorTexture.isValid()) {
-        RENDERINGTHREAD->deleteTexture2D(m_colorTexture);
+        GPUResourceDomain::current().deleteTexture2D(m_colorTexture);
         m_colorTexture = HwTexture2D{0};
     }
     m_width = m_height = 0;

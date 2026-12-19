@@ -83,6 +83,12 @@ public:
     /// 获取或惰性创建指定图集的 GPU 纹理（同一图集的所有实例共享）
     TextureSharedPtr getOrCreateTexture(const std::string& name);
 
+    /// 释放所有已创建的图集 GPU 纹理；注册的像素数据与精灵表保留，
+    /// 之后 getOrCreateTexture 会按需重建。
+    /// 由引擎关停协议阶段 2 调用（单例是图集纹理的唯一强引用，进程级
+    /// 存活会活过设备销毁）；普通应用无需手动调用。
+    void releaseGpuTextures();
+
 private:
     StaticAtlasManager() = default;
     ~StaticAtlasManager() = default;

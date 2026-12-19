@@ -7,8 +7,10 @@
 #include "FontManager.h"
 #include "ProjectSettings.h"
 #include "assets/AssetDatabase.h"
+#include "assets/ThemeAsset.h"
 #include "scene/SceneDocument.h"
 #include "scene/SceneInstantiator.h"
+#include "scene/AnimationService.h"
 
 namespace {
 
@@ -99,6 +101,16 @@ int main(int argc, char** argv) {
         return 5;
     }
 
+    // 项目默认主题（可选）
+    morrow::editor::ThemeAsset theme;
+    bool themeLoaded = false;
+    const std::string themePath = project.value("theme", "");
+    if (!themePath.empty() && morrow::editor::ThemeAsset::loadFromFile(project.projectRoot() / themePath, theme, error)) {
+        themeLoaded = true;
+    } else if (!themePath.empty()) {
+        std::cerr << "Warning: failed to load theme: " << error << '\n';
+    }
+
     morrow::EngineOptions engineOptions;
     engineOptions.multithread = false;
     engineOptions.enableRequestRender = false;
@@ -108,16 +120,32 @@ int main(int argc, char** argv) {
     engineOptions.windowInfo.height = integerSetting(project, "runtime_height", 720);
 
     auto engine = std::make_shared<morrow::Engine>(engineOptions);
-    auto scene = engine->getScene2D();
-    engine->setClearColor(0.12f, 0.14f, 0.17f, 1.0f);
+    auto scene = engine->getWindow()->scene2D();
+    engine->getWindow()->setClearColor(0.12f, 0.14f, 0.17f, 1.0f);
     engine->addFonts({
         {.name = "default", .path = "assets/fonts/MorrowSansCN1.1-Regular.otf"},
     });
 
-    if (!morrow::editor::SceneInstantiator::instantiate(document, scene, &assets, error)) {
+    morrow::editor::SceneInstanceMap runtimeInstances;
+    if (!morrow::editor::SceneInstantiator::instantiate(document, scene, &assets, error, &runtimeInstances, nullptr, themeLoaded ? &theme : nullptr)) {
         std::cerr << "Failed to instantiate scene: " << error << '\n';
         return 6;
     }
+
+    // 动画播放：MRAnimationPlayer(autoplay=true) 的片段在帧回调中采样直写
+    morrow::editor::AnimationService animationService;
+    animationService.reload(document);
+    const auto animationTick = engine->events().onFrameBegin.connect([&animationService, &runtimeInstances, &document, &assets]() {
+        animationService.tick([&](const std::string& nodeId, const std::string& property, const std::string& value) {
+            const auto* node = document.findNode(nodeId);
+            const auto instance = runtimeInstances.find(nodeId);
+            if (!node || instance == runtimeInstances.end())
+                return;
+            std::string applyError;
+            morrow::editor::SceneInstantiator::applyRuntimeProperty(node->type, instance->second, property, value, &assets, applyError);
+        });
+    });
+    (void)animationTick;
 
     std::cout << "MorrowSceneRuntime\n"
               << "  project: " << project.projectPath() << '\n'

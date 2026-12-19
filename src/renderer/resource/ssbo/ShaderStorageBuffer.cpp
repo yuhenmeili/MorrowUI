@@ -3,11 +3,18 @@
 //
 
 #include "ssbo/ShaderStorageBuffer.h"
+#include "GPUResourceDomain.h"
 #include "GlobalObject.h"
 #include "RenderDeviceProxy.h"
 
 namespace morrow {
 ShaderStorageBuffer::ShaderStorageBuffer() {
+}
+
+ShaderStorageBuffer::~ShaderStorageBuffer() {
+    // 补齐删除出口：SSBO 归本对象独占（批次池关停 clear 时随对象释放），
+    // 删除统一经资源域出口（方案 A）。
+    GPUResourceDomain::current().deleteSSBO(m_ssbo);
 }
 
 void ShaderStorageBuffer::resize(size_t size) {

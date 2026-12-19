@@ -18,6 +18,8 @@
 #ifndef MORROW_UI_EFFECTS_BACKDROPBLUR_H
 #define MORROW_UI_EFFECTS_BACKDROPBLUR_H
 
+#include <cstdint>
+
 #include "morrow/base/Component.h"
 #include "morrow/Material.h"
 #include "Vector4.h"
@@ -29,6 +31,14 @@ enum class BackdropBlurQuality : uint8_t {
     Off = 0,      ///< 全程退化路径，RT 链不分配（等价 setEnabled(false)）
     Standard = 1, ///< 1/2 基准链（L0/L1/L2 = 1/2、1/4、1/8 分辨率）
     LowCost = 2,  ///< 1/4 基准链（L0/L1/L2 = 1/4、1/8、1/16 分辨率）
+};
+
+/// 背景模糊的刷新统计（累计；验收断言与性能定位用）。
+struct BackdropBlurStats {
+    uint64_t renderedFrames = 0;       ///< 模糊活跃（有面片提交）的渲染帧数
+    uint64_t chainFrames = 0;          ///< 实际重算了 backdrop RT + 链的渲染帧数
+    uint64_t fullScreenRefreshes = 0;  ///< 其中按整屏刷新的次数（面片移出已算区域）
+    uint32_t lastRegionPermille = 0;   ///< 最近一次刷新的区域面积占屏幕比例（‰）
 };
 
 

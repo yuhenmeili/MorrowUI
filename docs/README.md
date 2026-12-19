@@ -1,53 +1,69 @@
-# Samples 文档索引
+# MorrowUI 文档索引
 
-本文档目录为 `samples/` 下每个 demo 提供一份使用介绍与相关组件说明，便于快速查找示例入口、运行方式和组件定位。
+`docs/` 按文档性质分四类，与主题无关。一篇文档放哪里，看它回答的是哪个问题：
 
-## 目录约定
+| 目录 | 回答的问题 | 收录范围 |
+|---|---|---|
+| [`road_map/`](road_map/) | 接下来做什么 | 尚未实施的方向、缺口与候选项 |
+| [`design/`](design/) | 为什么这样建 | 已落地的设计与提案，以及催生它们并留有实施记录的评估 |
+| [`analysis/`](analysis/) | 别人怎么做、我们现在怎么样 | 对标、调研与现状分析 |
+| [`samples/`](samples/) | 某个 demo 怎么跑、用了哪些组件 | 每个 demo 一篇使用介绍 |
 
-- 源码目录：`samples/`
-- 文档目录：`docs/samples/`
-- 命名规则：`samples/<DemoName>.cpp` 一一对应 `docs/samples/<DemoName>.md`（编译目标名 = 文件名）
-- 各文档的新旧合并映射与详细索引见 [samples/README.md](samples/README.md)
+维护约定：新方案先进 `road_map/`，主体实施后迁入 `design/` 并在抬头写明实施状态。已落在 `design/` 里的方案若还有未做或待验证的部分，由 [road_map/README.md](road_map/README.md) 汇总指路。
 
-## Demo 一览
+## 顶层文档
 
-| Demo | 说明                            | 主要组件 | 文档 |
-| --- |-------------------------------| --- | --- |
-| `AnimationEffectsDemo` | 动画组件全家桶：锚点缩放、弹跳、制动踏板、流光、图集帧动画 | `MRAnchorPointScale`、`MRBounce`、`MRBrakePedal`、`MRFlowingLight`、`MRFrameAnimation`、`Tween` | [AnimationEffectsDemo.md](samples/AnimationEffectsDemo.md) |
-| `BackblurDemo` | Kawase 共享背景模糊（S1）：分段渲染、共享模糊链、tint 降级与运行中开关 | `BackdropBlur`、`BackdropBlurManager` | [BackblurDemo.md](samples/BackblurDemo.md) |
-| `ControlsDemo` | 交互控件全家桶：按钮、选择、菜单、数值输入与布局辅助    | `MRButton`、`MRTextureButton`、`MRCheckBox`、`MRToggle`、`MRRadioButton`、`MRSpinBox` | [ControlsDemo.md](samples/ControlsDemo.md) |
-| `DebugDemo` | 调试设施：批渲染统计验收、帧数限制、按需渲染、F3 overlay、对象快照 | `EngineOptions`、`batchStatistics`、`ObjectRegistry` | [DebugDemo.md](samples/DebugDemo.md) |
-| `GLTFDemo` | GLTF/GLB 3D 模型加载与交互           | `MR3DSceneView`、`Scene3DAsyncLoader`、`OrbitController` | [GLTFDemo.md](samples/GLTFDemo.md) |
-| `GearsDemo` | 换挡特效全家桶：光圈、展开、高光、选中点          | `MRGearsIris`、`MRGearsOpening`、`MRGearsShine`、`MRGearsSelect` | [GearsDemo.md](samples/GearsDemo.md) |
-| `IBLPrecomputeDemo` | IBL 贴图预计算工具（命令行，无窗口）          | `IBLPrecompute` | [IBLPrecomputeDemo.md](samples/IBLPrecomputeDemo.md) |
-| `ImageDemo` | Image 六卡片展示：圆角、UV 裁剪、合批动画、阴影、图集区域、程序化纹理 | `MRImage`、`Shadow`、`TextureAtlas`、`Texture::setTextureData` | [ImageDemo.md](samples/ImageDemo.md) |
-| `ListNavigationDemo` | 列表选择、树形展开与长列表滚动               | `MRItemList`、`MRTree`、`MRScrollContainer` | [ListNavigationDemo.md](samples/ListNavigationDemo.md) |
-| `PMemoryDemo` | QNX 下 PMEM/OES 纹理零拷贝接入        | `Texture(OES)`、`MRImage`、`global_tools::loadPmemData` | [PMemoryDemo.md](samples/PMemoryDemo.md) |
-| `Particles2DDemo` | CPU / GPU 两种 2D 粒子系统对比        | `MRCPUParticles2D`、`MRGPUParticles2D` | [Particles2DDemo.md](samples/Particles2DDemo.md) |
-| `RangeControlsDemo` | 滑杆与进度条：联动、纵向、Tween 循环、反向填充    | `MRSlider`、`MRProgressBar`、`Tween` | [RangeControlsDemo.md](samples/RangeControlsDemo.md) |
-| `SceneEffectsDemo` | 视差背景、全局色调调制、Tooltip、Dialog    | `MRParallaxBackground`、`MRCanvasModulate`、`MRTooltip`、`MRDialog` | [SceneEffectsDemo.md](samples/SceneEffectsDemo.md) |
-| `TextDemo` | 文本输入（多行/单行/密码）、Label 对齐、富文本   | `MRTextEdit`、`MRLineEdit`、`MRLabel`、`MRRichTextLabel` | [TextDemo.md](samples/TextDemo.md) |
-| `VideoStreamPlayerDemo` | 视频流播放：内存帧源、播放控制、倍速、事件回显       | `MRVideoStreamPlayer` | [VideoStreamPlayerDemo.md](samples/VideoStreamPlayerDemo.md) |
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 架构：分层、帧循环、合批、GPU 资源模型、线程边界与不变量 |
+| [INTEGRATION.md](INTEGRATION.md) | 对外集成指南：公共 API 契约、构建选项、迁移与兼容承诺 |
 
-## 通用运行方式
+## road_map/ — 路线图
 
-在工程根目录完成 CMake 配置后，按目标名单独编译并运行某个 demo：
+| 文档 | 内容 |
+|---|---|
+| [README.md](road_map/README.md) | 路线图汇总：各文档里明确未实施、待验证的条目 |
+| [OPTIMIZATION_DIRECTIONS.md](road_map/OPTIMIZATION_DIRECTIONS.md) | 性能优化方向与决策标准（第 1~19 条）。✅ 已完成、🔜 近期推进、⏸️ 需求驱动的候选 |
+| [PERFORMANCE_OPTIMIZATION_ROADMAP.md](road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md) | 车载轻量化专项路线图：启动速度与小规模场景运行速度。§4 总览表按 O / S / R / T / M / Q 编号并标注状态 |
+| [GODOT_2D_COMPONENT_GAP.md](road_map/GODOT_2D_COMPONENT_GAP.md) | 对照 Godot 2D 的组件缺口与建议落地顺序。§5 标注已完成 / 未完成 |
 
-```bash
-cmake --build build --target <DemoName> --parallel 8
-./build/<DemoName>.exe
-```
+## design/ — 已落地的设计与提案
 
-构建后 assets 会自动拷贝到可执行文件目录（POST_BUILD），demo 默认使用
-`assets/fonts/MorrowSansCN1.1-Regular.otf`（`PMemoryDemo` 除外）。
+| 文档 | 内容 |
+|---|---|
+| [BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md) | 毛玻璃与 OES 视频流刷新解耦：背景直绘，模糊链按区域按需重算（已实施，实施记录见 §8） |
+| [DEMO_MERGE_PROPOSAL.md](design/DEMO_MERGE_PROPOSAL.md) | samples Demo 合并与精简：新旧 Demo 的合并映射（已完成） |
+| [DUAL_DISPLAY_FEASIBILITY.md](design/DUAL_DISPLAY_FEASIBILITY.md) | QNX 双屏（两个 displayId）可行性调研，以及多屏渲染开关 Mirror / Independent 的实现记录（§8） |
+| [EDITOR_DESIGN_PROPOSAL.md](design/EDITOR_DESIGN_PROPOSAL.md) | MorrowEditor 的定位、架构与分阶段设计建议 |
+| [EVENT_DRIVEN_ARCHITECTURE_ASSESSMENT.md](design/EVENT_DRIVEN_ARCHITECTURE_ASSESSMENT.md) | 分层事件驱动架构适配性评估（P0–P4 已落地，见 §9） |
+| [FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md](design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md) | 字形图集固定分页、脏矩形上传与工线程异步生成（已实施） |
+| [GODOT_2D_EDITOR_GAP.md](design/GODOT_2D_EDITOR_GAP.md) | 编辑器对标 Godot 2D 的差距分析，以及六个阶段的实施记录（§6） |
+| [GPU_RESOURCE_LIFECYCLE_PROPOSAL.md](design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md) | GPU 资源生命周期治理：资源域 `GPUResourceDomain` 与显式关停协议（已实施，实施记录见 §9） |
+| [KAWASE_BACKDROP_BLUR_PROPOSAL.md](design/KAWASE_BACKDROP_BLUR_PROPOSAL.md) | Kawase 共享背景模糊链：分段渲染、三级半径、tint 降级（S1–S3 已实施） |
+| [OBJECTDB_ANALYZER_DESIGN.md](design/OBJECTDB_ANALYZER_DESIGN.md) | 运行时对象登记、快照与差异分析（轻量版已实施） |
+| [NINE_PATCH_TEXTURE_PROPOSAL.md](design/NINE_PATCH_TEXTURE_PROPOSAL.md) | 九宫格纹理：片元侧 UV 重映射。具名 shader `image_nine_patch` + `MRImage` 九宫格 API，`MRNinePatch` 移除（已实施，实施记录见 §8；QNX 台架项待硬件） |
+| [OES_TEXTURE_FENCE_DESIGN.md](design/OES_TEXTURE_FENCE_DESIGN.md) | OES 外部纹理 buffer 的生命周期设计（初版已实施，待硬件验证） |
+| [PUBLIC_API_ENCAPSULATION_PROPOSAL.md](design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md) | 对外接口封装：隐藏 OpenGL ES / EGL，公共面门禁与演进契约（Phase 1–3 已完成） |
+| [PUBLIC_API_LEAK_BASELINE.md](design/PUBLIC_API_LEAK_BASELINE.md) | 公共 API 泄漏基线（Phase 0 的记录） |
+| [RESOURCE_HANDLE_REFACTOR.md](design/RESOURCE_HANDLE_REFACTOR.md) | GPU 资源统一为整数句柄 `ResourceHandle`，后端由 `ResourceRegistry` 管理（已实施） |
+| [SHADER_SOURCE_ORGANIZATION_PROPOSAL.md](design/SHADER_SOURCE_ORGANIZATION_PROPOSAL.md) | Shader 源码组织与统一 Instance 布局（P0–P3 已实施） |
+| [SSBO_LAYOUT_AUTOMATION.md](design/SSBO_LAYOUT_AUTOMATION.md) | SSBO Layout 注册与属性填充（P0–P3 已实施，P4 代码生成未做） |
+| [TEXT_SHADOW_DESIGN_PROPOSAL.md](design/TEXT_SHADOW_DESIGN_PROPOSAL.md) | 文字阴影：SDF 图集与单一参考字号（已实施） |
+| [THREADING_RESOURCE_HANDLE_ASSESSMENT.md](design/THREADING_RESOURCE_HANDLE_ASSESSMENT.md) | 主线程与渲染线程的数据交互、资源句柄映射评估（对标 Filament / Godot），以及建议路线与各项状态（§8） |
+| [UI_SHADOW_DESIGN_PROPOSAL.md](design/UI_SHADOW_DESIGN_PROPOSAL.md) | UI 阴影演进：层序跟随属主 + SDF 圆角软阴影（S1 已实施） |
 
-## 适合怎么查
+## analysis/ — 对标、调研与现状分析
 
-- 想找基础 UI：先看 `ImageDemo`、`TextDemo`、`ControlsDemo`
-- 想找时间轴/动效：先看 `AnimationEffectsDemo`
-- 想找仪表/点阵特效：看 `GearsDemo`
-- 想找列表/导航：看 `ListNavigationDemo`
-- 想找 3D 能力：看 `GLTFDemo` 与 `IBLPrecomputeDemo`
-- 想找视频/流媒体：看 `VideoStreamPlayerDemo`、`PMemoryDemo`
-- 想找调试/性能观测：看 `DebugDemo`
-- 想找平台特性：看 `PMemoryDemo`
+| 文档 | 内容 |
+|---|---|
+| [GODOT_CANVAS_BATCHING_COMPARISON.md](analysis/GODOT_CANVAS_BATCHING_COMPARISON.md) | 与 Godot 4.8 Canvas 合批策略对比 |
+| [QNX_EVENT_SYSTEM_COMPARISON.md](analysis/QNX_EVENT_SYSTEM_COMPARISON.md) | QNX 侧事件系统评估，与 Godot / Unity / UE5 输入架构对比 |
+| [RENDER_THREAD_COMMUNICATION_COMPARISON.md](analysis/RENDER_THREAD_COMMUNICATION_COMPARISON.md) | 主线程与渲染线程交互模型评估（对标 Godot / Filament / Unity / UE） |
+| [TextFont_Optimization_Status.md](analysis/TextFont_Optimization_Status.md) | 文本与字体优化现状分析（历史记录，建议已落地或转为按需） |
+| [VertexArray_Optimization.md](analysis/VertexArray_Optimization.md) | `VertexArray::updateFromMeshes` 性能分析（结论：当前性能充足） |
+
+## samples/
+
+每个 demo 一篇，索引见 [samples/README.md](samples/README.md)。
+
+编辑器专属文档随代码放在 `editor/docs/`，不在本目录。

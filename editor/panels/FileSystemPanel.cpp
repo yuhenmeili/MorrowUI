@@ -174,6 +174,7 @@ void FileSystemPanel::initializeControls() {
     addChild(m_gridScroll);
 
     m_statusLabel = makeLabel(m_status, 12.0f, Vector4(0.60f, 0.66f, 0.74f, 1.0f));
+    m_statusLabel->setAlign(HorizontalAlignment::RIGHT, VerticalAlignment::CENTER);
     addChild(m_statusLabel);
     std::string watcherError;
     if (!m_model.projectRoot().empty() && !m_watcher.start(m_model.projectRoot(), watcherError)) {
@@ -234,9 +235,9 @@ void FileSystemPanel::layoutControls() {
         return;
     const Vector3 size = getTransform()->getSize();
     const float width = std::max(1.0f, size.x);
-    const float contentHeight = std::max(1.0f, size.y - 140.0f);
+    // 紧凑头部（底部停靠区仅 150px 高）：行一 = 标题 + 搜索框 + 视图按钮，行二 = 路径 + 状态
     m_titleLabel->getTransform()->setPosition(8.0f, 4.0f, 0.0f);
-    m_titleLabel->getTransform()->setSize(std::max(1.0f, width - 298.0f), 24.0f);
+    m_titleLabel->getTransform()->setSize(88.0f, 24.0f);
     m_backButton->getTransform()->setPosition(std::max(8.0f, width - 290.0f), 3.0f, 0.0f);
     m_backButton->getTransform()->setSize(48.0f, 26.0f);
     m_sortButton->getTransform()->setPosition(std::max(60.0f, width - 238.0f), 3.0f, 0.0f);
@@ -245,16 +246,19 @@ void FileSystemPanel::layoutControls() {
     m_viewButton->getTransform()->setSize(60.0f, 26.0f);
     m_refreshButton->getTransform()->setPosition(std::max(8.0f, width - 78.0f), 3.0f, 0.0f);
     m_refreshButton->getTransform()->setSize(70.0f, 26.0f);
-    m_searchEdit->getTransform()->setPosition(8.0f, 34.0f, 0.0f);
-    m_searchEdit->getTransform()->setSize(std::max(1.0f, width - 16.0f), 30.0f);
-    m_pathLabel->getTransform()->setPosition(8.0f, 68.0f, 0.0f);
-    m_pathLabel->getTransform()->setSize(std::max(1.0f, width - 16.0f), 20.0f);
-    m_tree->getTransform()->setPosition(8.0f, 90.0f, 0.0f);
-    m_tree->getTransform()->setSize(std::max(1.0f, width - 16.0f), contentHeight);
-    m_gridScroll->getTransform()->setPosition(8.0f, 90.0f, 0.0f);
-    m_gridScroll->getTransform()->setSize(std::max(1.0f, width - 16.0f), contentHeight);
-    m_statusLabel->getTransform()->setPosition(8.0f, std::max(90.0f, size.y - 17.0f), 0.0f);
-    m_statusLabel->getTransform()->setSize(std::max(1.0f, width - 16.0f), 16.0f);
+    // 搜索框占标题与右侧按钮组之间的空当（极窄时退回标题下一行）
+    const bool narrow = width < 520.0f;
+    m_searchEdit->getTransform()->setPosition(narrow ? 8.0f : 100.0f, narrow ? 32.0f : 4.0f, 0.0f);
+    m_searchEdit->getTransform()->setSize(std::clamp(width - (narrow ? 16.0f : 398.0f), 120.0f, 360.0f), 24.0f);
+    const float secondRow = narrow ? 60.0f : 32.0f;
+    m_pathLabel->getTransform()->setPosition(8.0f, secondRow, 0.0f);
+    m_pathLabel->getTransform()->setSize(std::max(1.0f, width * 0.5f - 8.0f), 18.0f);
+    m_tree->getTransform()->setPosition(8.0f, secondRow + 20.0f, 0.0f);
+    m_tree->getTransform()->setSize(std::max(1.0f, width - 16.0f), std::max(1.0f, size.y - (secondRow + 20.0f) - 6.0f));
+    m_gridScroll->getTransform()->setPosition(8.0f, secondRow + 20.0f, 0.0f);
+    m_gridScroll->getTransform()->setSize(std::max(1.0f, width - 16.0f), std::max(1.0f, size.y - (secondRow + 20.0f) - 6.0f));
+    m_statusLabel->getTransform()->setPosition(width * 0.5f, secondRow, 0.0f);
+    m_statusLabel->getTransform()->setSize(std::max(1.0f, width * 0.5f - 8.0f), 18.0f);
 }
 
 void FileSystemPanel::rebuildGrid() {
@@ -371,6 +375,7 @@ void FileSystemPanel::handleSelection(int id) {
     const auto* entry = m_model.findById(id);
     if (!entry)
         return;
+    const bool doubleClicked = noteClick(id);
     if (m_selectionCallback)
         m_selectionCallback(*entry);
     if (entry->directory) {
@@ -384,6 +389,22 @@ void FileSystemPanel::handleSelection(int id) {
     if (entry->importState != FileImportState::NotApplicable)
         status += " " + std::string(fileImportStateName(entry->importState));
     setPanelStatus(status);
+    if (doubleClicked)
+        activate(*entry);
+}
+
+bool FileSystemPanel::noteClick(int id) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool doubleClicked = id == m_lastClickId && now - m_lastClickTime < std::chrono::milliseconds(400);
+    m_lastClickId = doubleClicked ? -1 : id;
+    m_lastClickTime = now;
+    return doubleClicked;
+}
+
+void FileSystemPanel::activate(const ProjectFileEntry& entry) {
+    if (entry.directory || entry.relativePath.extension() != ".scene" || !m_activateCallback)
+        return;
+    m_activateCallback(entry);
 }
 
 void FileSystemPanel::handleGridClick(int id, uint32_t modifiers) {
@@ -398,10 +419,13 @@ void FileSystemPanel::handleGridClick(int id, uint32_t modifiers) {
     }
     m_model.select(id, (modifiers & TOUCH_MODIFIER_CTRL) != 0);
     updateCardStyles();
+    const bool doubleClicked = noteClick(id);
     const auto selected = m_model.selectedEntries();
     if (m_selectionCallback)
         m_selectionCallback(*entry);
     setPanelStatus(std::to_string(selected.size()) + " selected");
+    if (doubleClicked)
+        activate(*entry);
 }
 
 void FileSystemPanel::cycleSort() {

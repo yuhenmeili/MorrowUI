@@ -1,6 +1,8 @@
 #ifndef MORROW_GUI_MRCHECKBOX_H
 #define MORROW_GUI_MRCHECKBOX_H
 
+#include <memory>
+
 #include "morrow/elements/MRColor.h"
 #include "morrow/elements/MRSelectableButton.h"
 
@@ -17,16 +19,22 @@ public:
         layoutIndicator();
     }
 
-    /// 设置指示器方块的颜色。
+    /// 设置指示器方块的内部填充颜色。
     void setIndicatorColor(const Vector4& color);
 
-    /// 使用 RGBA 分量设置指示器方块的颜色。
+    /// 使用 RGBA 分量设置指示器方块的内部填充颜色。
     void setIndicatorColor(float r, float g, float b, float a);
 
-    /// 设置选中时指示器填充的颜色。
+    /// 设置指示器方块的边框颜色（悬停/按下时自动提亮）。
+    void setIndicatorBorderColor(const Vector4& color);
+
+    /// 使用 RGBA 分量设置指示器方块的边框颜色。
+    void setIndicatorBorderColor(float r, float g, float b, float a);
+
+    /// 设置选中时对勾的颜色。
     void setIndicatorCheckedColor(const Vector4& color);
 
-    /// 使用 RGBA 分量设置选中时指示器填充的颜色。
+    /// 使用 RGBA 分量设置选中时对勾的颜色。
     void setIndicatorCheckedColor(float r, float g, float b, float a);
 
 protected:
@@ -39,10 +47,15 @@ private:
 
     void layoutIndicator();
 
+    /// 指示器外框（显示为边框色）。
     MRColorSharedPtr m_indicator;
+    /// 指示器内部填充（比外框内缩边框宽度）。
     MRColorSharedPtr m_indicatorFill;
-    Vector4 m_indicatorColor = Vector4(0.68f, 0.72f, 0.78f, 1.0f);
-    Vector4 m_indicatorCheckedColor = Vector4(0.08f, 0.62f, 0.42f, 1.0f);
+    /// 选中时显示的对勾（check_mark shader 绘制）。
+    std::shared_ptr<UIWidget> m_checkMark;
+    Vector4 m_indicatorColor = Vector4(0.14f, 0.15f, 0.18f, 1.0f);
+    Vector4 m_indicatorBorderColor = Vector4(0.47f, 0.50f, 0.56f, 1.0f);
+    Vector4 m_indicatorCheckedColor = Vector4(0.92f, 0.94f, 0.97f, 1.0f);
 };
 
 using MRCheckBoxSharedPtr = std::shared_ptr<MRCheckBox>;

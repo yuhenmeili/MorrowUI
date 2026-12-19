@@ -319,10 +319,10 @@ void OrbitController::applyRotate(const Math::Vector2& delta) {
         return;
     }
 
-    // Horizontal drag keeps the existing orbit convention.
-    // Vertical drag uses direct-manipulation style: dragging up makes the
-    // model appear to rotate up, so the camera pitch delta is inverted here.
-    m_camera->orbit(-delta.x * m_rotateSpeed, delta.y * m_rotateSpeed);
+    // Turntable convention (matches three.js OrbitControls): dragging up
+    // raises the camera so the model appears to tip away and show its top.
+    // Screen Y grows downward, so the pitch delta must be negated.
+    m_camera->orbit(-delta.x * m_rotateSpeed, -delta.y * m_rotateSpeed);
 }
 
 void OrbitController::applyZoom(float wheelDeltaY) {

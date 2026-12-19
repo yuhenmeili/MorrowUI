@@ -12,6 +12,9 @@ Mesh::Mesh() = default;
 Mesh::~Mesh() = default;
 
 void Mesh::setVertices(const std::vector<Vector3>& vertices) {
+    if (m_vertices == vertices) {
+        return; // 值未变：修订号不递增（渲染签名依赖"真变化"语义）
+    }
     m_vertices = vertices;
     ++m_revision;
 }
@@ -21,6 +24,9 @@ const std::vector<Vector3>& Mesh::getVertices() const {
 }
 
 void Mesh::setIndices(const std::vector<int16_t>& indices) {
+    if (m_indices == indices) {
+        return;
+    }
     m_indices = indices;
     ++m_revision;
 }
@@ -30,6 +36,9 @@ const std::vector<int16_t>& Mesh::getIndices() const {
 }
 
 void Mesh::setUVs(const std::vector<Vector2>& uvs) {
+    if (m_uvs == uvs) {
+        return;
+    }
     const bool layoutChanged = m_uvs.empty() != uvs.empty();
     m_uvs = uvs;
     ++m_revision;
@@ -43,6 +52,9 @@ const std::vector<Vector2>& Mesh::getUVs() const {
 }
 
 void Mesh::setNormals(const std::vector<Vector3>& normals) {
+    if (m_normals == normals) {
+        return;
+    }
     const bool layoutChanged = m_normals.empty() != normals.empty();
     m_normals = normals;
     ++m_revision;
@@ -56,6 +68,9 @@ const std::vector<Vector3>& Mesh::getNormals() const {
 }
 
 void Mesh::setColors(const std::vector<Vector4>& colors) {
+    if (m_colors == colors) {
+        return;
+    }
     const bool layoutChanged = m_colors.empty() != colors.empty();
     m_colors = colors;
     ++m_revision;
@@ -112,6 +127,9 @@ uint64_t Mesh::getRevision() const {
 }
 
 void Mesh::clear() {
+    if (m_vertices.empty() && m_colors.empty() && m_uvs.empty() && m_normals.empty() && m_indices.empty()) {
+        return;
+    }
     const bool layoutChanged = !m_colors.empty() || !m_uvs.empty() || !m_normals.empty();
     m_vertices.clear();
     m_colors.clear();

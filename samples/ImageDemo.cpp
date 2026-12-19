@@ -1,13 +1,15 @@
 //
 // ImageDemo.cpp — Image 组件能力展示
 //
-// 六个卡片集中展示 MRImage 的能力与渲染特性：
-//   1. 圆角阶梯     — shader 圆角（setRounding），一个 uniform 切出任意圆角矩形
-//   2. UV 裁剪      — setScissor 取源图子区域，实现"放大镜"效果
-//   3. 图片墙合批   — 10 张图共享纹理做 alpha 呼吸动画，仍合并在 1 个 SSBO 批次
-//   4. 阴影         — Shadow 组件为任意带 MeshRenderer 的组件加投影
-//   5. 图集区域     — TextureAtlas (.basis 图集) 内存字节装配，按名取子区域显示
-//   6. 程序化纹理   — CPU 生成 RGBA 数据经 Texture::setTextureData 直接上屏
+// 五张卡片集中展示 MRImage 的能力与渲染特性，一张卡片同时展示多个功能点：
+//   1. 圆角阶梯 × 图片墙合批 — 15 张同纹理图片，圆角 0→56 阶梯 + alpha 呼吸
+//      动画仍合并为 1 个 SSBO 批次（setRounding + 实例属性动画）
+//   2. 纹理集与 UV 裁剪 — 图集按名取 region 并叠加圆角；setScissor 取源图
+//      子区域实现放大镜（TextureAtlas + setScissor）
+//   3. 程序化纹理与阴影 — CPU 生成 RGBA 直接上屏，Shadow 外圈柔光 / 偏移投影
+//   4. 九宫格拉伸与空心 — bg_toast 切图（边框 8px）：静态拉伸 / 宽度动画 /
+//      14×14 退化压缩 / 中心区关闭（setPatchMargins / setPatchDrawCenter）
+//   5. 九宫格平铺 — TILE / TILE_FIT 横纵轴独立设置，双轴平铺（setPatchAxisMode）
 //
 // 批渲染统计 / 对象快照 / 帧数限制等调试能力已拆分至 DebugDemo。
 //
@@ -55,6 +57,13 @@ std::shared_ptr<MRColor> createCard(float x, float y, float width, float height)
 void addCardTitle(const Scene2DSharedPtr& scene, const std::wstring& title, const std::wstring& description, float x, float y, float width) {
     scene->addChild(createLabel(title, x + 24.0f, y + 14.0f, width - 48.0f, 36.0f, 23.0f));
     scene->addChild(createLabel(description, x + 24.0f, y + 50.0f, width - 48.0f, 30.0f, 16.0f));
+}
+
+/// 深色面板上的浅色标注（九宫格卡片用）
+std::shared_ptr<MRLabel> createPatchCaption(const std::wstring& text, float x, float y, float width) {
+    auto label = createLabel(text, x, y, width, 26.0f, 15.0f, HorizontalAlignment::CENTER);
+    label->setFontColor(0.82f, 0.85f, 0.9f, 1.0f);
+    return label;
 }
 
 std::shared_ptr<MRImage> createImage(const TextureSharedPtr& texture, float x, float y, float width, float height) {
@@ -111,94 +120,112 @@ std::shared_ptr<Texture> createProceduralTexture() {
     return texture;
 }
 
+// CPU 生成 48x48 九宫格平铺演示纹理（边框 12px）：奶油底 + 青色圆点（24px
+// 周期，平铺无缝），四角珊瑚/青/琥珀/紫纯色确认"四角不变形"——圆点重复
+// 周期即平铺周期，一目了然
+std::shared_ptr<Texture> createTilePatchTexture() {
+    constexpr int size = 48;
+    constexpr int inset = 12;
+    std::vector<unsigned char> pixels(static_cast<size_t>(size * size * 4), 255);
+    const unsigned char cornerColors[4][3] = {{238, 108, 99}, {56, 168, 158}, {243, 183, 71}, {132, 112, 202}};
+    const unsigned char background[3] = {248, 246, 239};
+    const unsigned char dot[3] = {64, 152, 166};
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const size_t index = (static_cast<size_t>(y) * size + x) * 4;
+            const bool left = x < inset;
+            const bool right = x >= size - inset;
+            const bool top = y < inset;
+            const bool bottom = y >= size - inset;
+            pixels[index + 0] = background[0];
+            pixels[index + 1] = background[1];
+            pixels[index + 2] = background[2];
+            if ((left || right) && (top || bottom)) {
+                const int corner = (left ? 0 : 1) + (top ? 0 : 2);
+                pixels[index + 0] = cornerColors[corner][0];
+                pixels[index + 1] = cornerColors[corner][1];
+                pixels[index + 2] = cornerColors[corner][2];
+            } else {
+                // 圆点格子：24px 周期对角圆点（半径 5），边缘与中心同格，平铺无缝
+                const int cellX = x % 24;
+                const int cellY = y % 24;
+                const int dx = cellX < 12 ? cellX - 6 : cellX - 18;
+                const int dy = cellY < 12 ? cellY - 6 : cellY - 18;
+                if (dx * dx + dy * dy <= 25) {
+                    pixels[index + 0] = dot[0];
+                    pixels[index + 1] = dot[1];
+                    pixels[index + 2] = dot[2];
+                }
+            }
+        }
+    }
+    auto data = std::shared_ptr<std::vector<unsigned char>>(
+        new std::vector<unsigned char>(std::move(pixels)));
+    auto texture = Texture::create();
+    texture->setTextureData(data, size, size);
+    return texture;
+}
+
 }  // namespace
 
 int main() {
     EngineOptions engineOptions;
     EngineSharedPtr engine = std::make_shared<Engine>(engineOptions);
 
-    auto scene = engine->getScene2D();
-    engine->setClearColor(0.92f, 0.95f, 0.98f, 1.0f);
+    auto scene = engine->getWindow()->scene2D();
+    engine->getWindow()->setClearColor(0.92f, 0.95f, 0.98f, 1.0f);
     engine->addFonts({FontInfo{
         .name = "default",
         .path = "assets/fonts/MorrowSansCN1.1-Regular.otf",
     }});
 
     scene->addChild(createLabel(L"Image Showcase", 60.0f, 26.0f, 1800.0f, 54.0f, 36.0f));
-    scene->addChild(createLabel(L"MRImage 能力展示：圆角 / 裁剪 / 合批动画 / 阴影 / 图集区域 / 程序化纹理", 60.0f, 80.0f, 1800.0f, 36.0f, 20.0f));
+    scene->addChild(createLabel(L"MRImage 能力展示：圆角 / 合批 / 图集 / 裁剪 / 阴影 / 程序化纹理 / 九宫格", 60.0f, 80.0f, 1800.0f, 36.0f, 20.0f));
 
-    constexpr float top = 140.0f;
-    constexpr float bottom = 560.0f;
-    constexpr float cardWidth = 560.0f;
-    constexpr float cardHeight = 390.0f;
+    // 1920×1080 三行排版：两行 330 高的能力卡 + 一行 210 高的九宫格平铺
+    constexpr float top = 130.0f;
+    constexpr float middle = 480.0f;
+    constexpr float bottom = 830.0f;
+    constexpr float cardWidth = 880.0f;
+    constexpr float cardHeight = 330.0f;
     constexpr float left = 60.0f;
-    constexpr float middle = 660.0f;
-    constexpr float right = 1260.0f;
+    constexpr float right = 980.0f;
 
     const auto brickTexture = Texture::create();
     brickTexture->setImageUrl("assets/textures/brickwall.ktx2");
     const auto carTexture = Texture::create();
     carTexture->setImageUrl("assets/textures/car.png");
+    const auto toastTexture = Texture::create();
+    toastTexture->setImageUrl("assets/textures/bg_toast.png");
     // 图集整体走内存路径：.atlas 文本字节 + .basis 页编码字节一次性传入构造，
     // 与 URL 路径（TextureAtlas(fileUrl, imagesDir)）等价
     auto atlas = std::make_shared<TextureAtlas>(readFileBytes("assets/textures/frame_animation/atlas_speed.atlas"),
                                                 readFileBytes("assets/textures/frame_animation/atlas_speed.basis"), false);
 
     // ---------------------------------------------------------------------
-    // 1. 圆角阶梯：同一张图，shader 圆角从 0 递增
+    // 1. 圆角阶梯 × 图片墙合批：10 张同纹理图片（2 行 × 5 列），一卡双功能点——
+    //    每列圆角递增（shader 圆角，无需预处理贴图），alpha 呼吸动画不断批
     // ---------------------------------------------------------------------
     scene->addChild(createCard(left, top, cardWidth, cardHeight));
-    addCardTitle(scene, L"圆角阶梯 setRounding", L"shader 圆角裁剪，无需预处理贴图", left, top, cardWidth);
-    for (int index = 0; index < 5; ++index) {
-        auto image = createImage(brickTexture, left + 42.0f + index * 100.0f, top + 130.0f, 84.0f, 84.0f);
-        image->setRounding(static_cast<float>(index) * 14.0f);
-        scene->addChild(image);
-    }
-    scene->addChild(createLabel(L"rounding = 0 / 14 / 28 / 42 / 56", left + 24.0f, top + 250.0f, cardWidth - 48.0f, 32.0f, 17.0f));
-
-    // ---------------------------------------------------------------------
-    // 2. UV 裁剪：setScissor 取源图子区域实现放大镜
-    // ---------------------------------------------------------------------
-    scene->addChild(createCard(left, bottom, cardWidth, cardHeight));
-    addCardTitle(scene, L"UV 裁剪 setScissor", L"取源图子区域拉伸显示，实现放大镜效果", left, bottom, cardWidth);
-    scene->addChild(createImage(brickTexture, left + 40.0f, bottom + 120.0f, 220.0f, 150.0f));
-    auto zoomImage = createImage(brickTexture, left + 300.0f, bottom + 100.0f, 220.0f, 220.0f);
-    zoomImage->setRounding(16.0f);
-    scene->addChild(zoomImage);
-    scene->addChild(createLabel(L"原图", left + 40.0f, bottom + 280.0f, 220.0f, 32.0f, 17.0f, HorizontalAlignment::CENTER));
-    scene->addChild(createLabel(L"setScissor 4 倍放大", left + 300.0f, bottom + 330.0f, 220.0f, 32.0f, 17.0f, HorizontalAlignment::CENTER));
-    {
-        // setImageUrl 在首次渲染时才同步解码，加载完成前 getWidth()/getHeight() 为 0，
-        // 直接计算 UV 会得到 NaN（采样变黑）。订阅 onLoaded，尺寸就绪后再应用裁剪。
-        auto scissorConnection = brickTexture->onLoaded().connect([brickTexture, zoomImage]() {
-            const float sourceWidth = static_cast<float>(brickTexture->getWidth());
-            const float sourceHeight = static_cast<float>(brickTexture->getHeight());
-            zoomImage->setScissor(sourceWidth * 0.30f, sourceHeight * 0.30f, sourceWidth * 0.25f, sourceHeight * 0.25f);
-        });
-        (void)scissorConnection;  // main 内存活到渲染结束，RAII 连接无需手动断开
-    }
-
-    // ---------------------------------------------------------------------
-    // 3. 图片墙：10 张图共享纹理，alpha 呼吸动画仍合并为 1 个 SSBO 批次
-    // ---------------------------------------------------------------------
-    scene->addChild(createCard(middle, top, cardWidth, cardHeight));
-    addCardTitle(scene, L"图片墙与合批", L"同纹理同材质 → 1 个 SSBO 批次 / 1 次 draw call", middle, top, cardWidth);
+    addCardTitle(scene, L"圆角阶梯 × 图片墙合批", L"10 张同纹理图片：圆角 0→56 阶梯；alpha 呼吸仍合并为 1 个 SSBO 批次", left, top, cardWidth);
     std::vector<std::shared_ptr<MRImage>> wallImages;
     for (int index = 0; index < 10; ++index) {
         const int column = index % 5;
         const int row = index / 5;
-        auto image = createImage(carTexture, middle + 42.0f + column * 100.0f, top + 130.0f + row * 110.0f, 90.0f, 90.0f);
+        auto image = createImage(brickTexture, left + 50.0f + column * 164.0f, top + 100.0f + row * 96.0f, 144.0f, 88.0f);
+        image->setRounding(static_cast<float>(column) * 14.0f);
         wallImages.push_back(image);
         scene->addChild(image);
     }
+    scene->addChild(createLabel(L"每列圆角 0 / 14 / 28 / 42 / 56；alpha 是每实例属性，动画不影响合批", left + 50.0f, top + 294.0f, cardWidth - 100.0f, 28.0f, 16.0f));
     {
         // 呼吸动画：alpha 是 SSBO 每实例属性，动画不影响合批；
-        // 循环由 Tween 架构保证（setLoop(-1) 无限循环），不依赖完成回调里 restart
+        // 循环由 Tween 架构保证（setLoop(-1) 无限循环）
         auto wallTween = Tween::create(0.0f, 1.0f, 2.0f);
         wallTween->setLoop(-1);
         wallTween->setEase(EaseType::Linear).onUpdate([wallImages](float value) {
             for (size_t i = 0; i < wallImages.size(); ++i) {
-                const float phase = value + static_cast<float>(i) * 0.1f;
+                const float phase = value + static_cast<float>(i) * 0.07f;
                 const float alpha = 0.55f + 0.45f * std::sin(phase * 3.14159265f * 2.0f);
                 wallImages[i]->getComponent<MeshRenderer>()->getMaterial()->setFloat("alpha", alpha);
             }
@@ -208,60 +235,162 @@ int main() {
     }
 
     // ---------------------------------------------------------------------
-    // 4. 阴影：SDF 圆角软阴影（outer-only 裁剪，可投在卡片上）
-    // ---------------------------------------------------------------------
-    scene->addChild(createCard(middle, bottom, cardWidth, cardHeight));
-    addCardTitle(scene, L"Shadow 投影", L"SDF 圆角软阴影，outer-only 裁剪可投在卡片上", middle, bottom, cardWidth);
-    auto shadowColor = MRColor::create();
-    shadowColor->setColor(Vector4(0.95f, 0.45f, 0.25f, 1.0f));
-    shadowColor->setRounding(18.0f);
-    shadowColor->getComponent<Transform>()->setPosition(middle + 80.0f, bottom + 150.0f, 0.0f);
-    shadowColor->getComponent<Transform>()->setSize(160.0f, 160.0f);
-    {
-        // 默认黑色阴影、零偏移：内区透明区正好藏在属主后面，只显示外圈柔光
-        auto shadow = shadowColor->addComponent<Shadow>();
-        shadow->setShadowBlur(24.0f);
-        // rounding 不设置 → 自动跟随属主的 18px 圆角
-    }
-    scene->addChild(shadowColor);
-
-    auto shadowImage = createImage(brickTexture, middle + 320.0f, bottom + 150.0f, 170.0f, 170.0f);
-    shadowImage->setRounding(20.0f);
-    {
-        auto shadow = shadowImage->addComponent<Shadow>();
-        shadow->setShadowBlur(32.0f);
-        shadow->setShadowSpread(4.0f);
-    }
-    scene->addChild(shadowImage);
-    scene->addChild(createLabel(L"默认黑色，blur 24 / 32，spread 4，圆角跟随属主", middle + 24.0f, bottom + 350.0f, cardWidth - 48.0f, 32.0f, 17.0f));
-
-    // ---------------------------------------------------------------------
-    // 5. 图集区域：TextureAtlas 按名取子区域
+    // 2. 纹理集与 UV 裁剪：图集按名取 region 并叠加圆角；
+    //    setScissor 取源图子区域实现放大镜
     // ---------------------------------------------------------------------
     scene->addChild(createCard(right, top, cardWidth, cardHeight));
-    addCardTitle(scene, L"图集区域 TextureAtlas", L".basis 图集内存装配（buffer 注入），同图集天然合批", right, top, cardWidth);
+    addCardTitle(scene, L"纹理集与 UV 裁剪", L"左侧：TextureAtlas 按名取 region + 圆角递增；右侧：setScissor 子区域放大", right, top, cardWidth);
     const char* regionNames[] = {"O_HundredDigit_1.png", "O_SingleDigit_3.png", "O_TensDigit_6.png"};
     for (int index = 0; index < 3; ++index) {
         auto image = MRImage::create();
         image->setTexture(atlas, regionNames[index]);
+        image->setRounding(static_cast<float>(index) * 14.0f);
         auto transform = image->getComponent<Transform>();
-        transform->setPosition(right + 42.0f + index * 170.0f, top + 130.0f, 0.0f);
-        transform->setSize(120.0f, 190.0f);
+        transform->setPosition(right + 40.0f + index * 104.0f, top + 100.0f, 0.0f);
+        transform->setSize(88.0f, 134.0f);
         scene->addChild(image);
     }
-    scene->addChild(createLabel(L"regions: O_*Digit_*.png，同图集天然合批", right + 24.0f, top + 340.0f, cardWidth - 48.0f, 32.0f, 17.0f));
+    scene->addChild(createLabel(L"图集 region + 圆角 0 / 14 / 28", right + 40.0f, top + 244.0f, 320.0f, 28.0f, 16.0f));
+
+    scene->addChild(createImage(carTexture, right + 520.0f, top + 100.0f, 100.0f, 100.0f));
+    auto zoomImage = createImage(carTexture, right + 690.0f, top + 92.0f, 115.0f, 115.0f);
+    zoomImage->setRounding(16.0f);
+    scene->addChild(zoomImage);
+    scene->addChild(createLabel(L"原图", right + 520.0f, top + 206.0f, 100.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+    scene->addChild(createLabel(L"setScissor 放大", right + 685.0f, top + 206.0f, 125.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+    // setImageUrl 在首次渲染时才同步解码，加载完成前 getWidth()/getHeight() 为 0，
+    // 直接计算 UV 会得到 NaN（采样变黑）。订阅 onLoaded，尺寸就绪后再应用裁剪。
+    // 连接必须留在 main 作用域：Connection 析构即断开
+    auto scissorConnection = carTexture->onLoaded().connect([carTexture, zoomImage]() {
+        const float sourceWidth = static_cast<float>(carTexture->getWidth());
+        const float sourceHeight = static_cast<float>(carTexture->getHeight());
+        zoomImage->setScissor(sourceWidth * 0.30f, sourceHeight * 0.30f, sourceWidth * 0.25f, sourceHeight * 0.25f);
+    });
 
     // ---------------------------------------------------------------------
-    // 6. 程序化纹理：CPU 数据直接上屏
+    // 3. 程序化纹理与阴影：CPU 生成 RGBA 直接上屏；
+    //    Shadow 组件柔光 / 偏移投影，圆角自动跟随属主
     // ---------------------------------------------------------------------
-    scene->addChild(createCard(right, bottom, cardWidth, cardHeight));
-    addCardTitle(scene, L"程序化纹理 setTextureData", L"CPU 生成的 RGBA 数据直接创建纹理", right, bottom, cardWidth);
-    const auto proceduralTexture = createProceduralTexture();
-    scene->addChild(createImage(proceduralTexture, right + 60.0f, bottom + 120.0f, 220.0f, 220.0f));
-    auto proceduralRounded = createImage(proceduralTexture, right + 320.0f, bottom + 120.0f, 200.0f, 200.0f);
-    proceduralRounded->setRounding(100.0f);
-    scene->addChild(proceduralRounded);
-    scene->addChild(createLabel(L"渐变 + 棋盘 + 圆环，右侧切圆形", right + 24.0f, bottom + 350.0f, cardWidth - 48.0f, 32.0f, 17.0f));
+    scene->addChild(createCard(left, middle, cardWidth, cardHeight));
+    addCardTitle(scene, L"程序化纹理与阴影", L"CPU 生成的 RGBA 经 setTextureData 直接上屏；Shadow 柔光 / 偏移投影", left, middle, cardWidth);
+    {
+        const auto proceduralTexture = createProceduralTexture();
+        auto shadowColor = createImage(proceduralTexture, left + 70.0f, middle + 100.0f, 150.0f, 150.0f);
+        shadowColor->setRounding(18.0f);
+        {
+            auto shadow = shadowColor->addComponent<Shadow>();
+            shadow->setShadowBlur(24.0f);
+            // rounding 不设置 → 自动跟随属主的 18px 圆角
+        }
+        scene->addChild(shadowColor);
+
+        auto circleImage = createImage(proceduralTexture, left + 350.0f, middle + 100.0f, 150.0f, 150.0f);
+        circleImage->setRounding(75.0f);
+        {
+            auto shadow = circleImage->addComponent<Shadow>();
+            shadow->setShadowBlur(32.0f);
+            shadow->setShadowSpread(4.0f);
+        }
+        scene->addChild(circleImage);
+
+        auto offsetImage = createImage(proceduralTexture, left + 630.0f, middle + 100.0f, 150.0f, 150.0f);
+        offsetImage->setRounding(24.0f);
+        {
+            auto shadow = offsetImage->addComponent<Shadow>();
+            shadow->setShadowOffset(Vector2(12.0f, 12.0f));
+            shadow->setShadowColor(Vector4(0.25f, 0.3f, 0.4f, 0.55f));
+            shadow->setShadowBlur(16.0f);
+        }
+        scene->addChild(offsetImage);
+
+        scene->addChild(createLabel(L"柔光 blur 24", left + 70.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(L"blur 32 + spread 4", left + 350.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+        scene->addChild(createLabel(L"偏移 (12,12) 投影", left + 630.0f, middle + 258.0f, 150.0f, 28.0f, 16.0f, HorizontalAlignment::CENTER));
+    }
+
+    // ---------------------------------------------------------------------
+    // 4. 九宫格拉伸与空心：bg_toast 切图（436×120，边框 8px）——
+    //    描边与四角固定，宽度变化只更新 displaySize uniform，无几何重建。
+    //    切图描边为浅色，底部垫深色 MRColor 面板保证边框可见
+    // ---------------------------------------------------------------------
+    scene->addChild(createCard(right, middle, cardWidth, cardHeight));
+    addCardTitle(scene, L"九宫格拉伸 setPatchMargins", L"toast 切图边框 8px：四角与描边固定，尺寸动画零几何重建", right, middle, cardWidth);
+    auto patchBackdrop = MRColor::create();
+    patchBackdrop->setColor(0.14f, 0.15f, 0.18f, 1.0f);
+    patchBackdrop->setRounding(10.0f);
+    patchBackdrop->getComponent<Transform>()->setPosition(right + 24.0f, middle + 92.0f, -0.1f);
+    patchBackdrop->getComponent<Transform>()->setSize(cardWidth - 48.0f, 220.0f);
+    scene->addChild(patchBackdrop);
+
+    auto patchStatic = createImage(toastTexture, right + 44.0f, middle + 104.0f, 300.0f, 72.0f);
+    patchStatic->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    scene->addChild(patchStatic);
+
+    auto patchHollow = createImage(toastTexture, right + 534.0f, middle + 104.0f, 300.0f, 72.0f);
+    patchHollow->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    patchHollow->setPatchDrawCenter(false);
+    scene->addChild(patchHollow);
+
+    auto patchAnimated = createImage(toastTexture, right + 44.0f, middle + 196.0f, 140.0f, 72.0f);
+    patchAnimated->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    scene->addChild(patchAnimated);
+    {
+        // 宽度动画：尺寸变化只更新 displaySize uniform，无几何重建、无参数重算
+        auto patchTween = Tween::create(140.0f, 340.0f, 2.0f);
+        patchTween->setLoop(-1);
+        patchTween->setEase(EaseType::InOutQuad).onUpdate([patchAnimated](float value) {
+            patchAnimated->getComponent<Transform>()->setSize(value, 72.0f);
+        });
+        patchTween->play();
+        TweenManager::getInstance().addTween(patchTween);
+    }
+
+    // 图集路径：.atlas 帧带 split 字段时 setTexture(atlas, name) 自动启用九宫格
+    auto splitAtlas = std::make_shared<TextureAtlas>("assets/textures/nine_patch/bg_toast.atlas", "assets/textures/nine_patch/");
+    auto patchAtlas = MRImage::create();
+    patchAtlas->setTexture(splitAtlas, "toast");
+    auto patchAtlasTransform = patchAtlas->getComponent<Transform>();
+    patchAtlasTransform->setPosition(right + 534.0f, middle + 196.0f, 0.0f);
+    patchAtlasTransform->setSize(240.0f, 72.0f);
+    scene->addChild(patchAtlas);
+
+    auto patchDegenerate = createImage(toastTexture, right + 790.0f, middle + 224.0f, 14.0f, 14.0f);
+    patchDegenerate->setPatchMargins(8.0f, 8.0f, 8.0f, 8.0f);
+    scene->addChild(patchDegenerate);
+    scene->addChild(createPatchCaption(L"静态拉伸 / 空心（中心区关闭）/ 宽度动画 140→340 / 图集 split 自动启用 / 14×14 退化压缩",
+                                       right + 44.0f, middle + 284.0f, cardWidth - 88.0f));
+
+    // ---------------------------------------------------------------------
+    // 5. 九宫格平铺：TILE / TILE_FIT 横纵轴独立设置；四角纯色确认不变形，
+    //    圆点图案的重复周期即平铺周期；整数平铺按份数取整、不出现截断
+    // ---------------------------------------------------------------------
+    constexpr float tileRowHeight = 210.0f;
+    scene->addChild(createCard(left, bottom, 1800.0f, tileRowHeight));
+    addCardTitle(scene, L"九宫格平铺 setPatchAxisMode", L"边区与中心区按源尺寸重复平铺；TILE_FIT 份数取整不截断；横纵轴独立设置", left, bottom, 1800.0f);
+    const auto tileTexture = createTilePatchTexture();
+    struct TileCase {
+        const wchar_t* label;
+        NinePatchAxisMode horizontal;
+        NinePatchAxisMode vertical;
+        float width;
+        float height;
+    };
+    const TileCase tileCases[] = {
+        {L"横向 TILE", NinePatchAxisMode::TILE, NinePatchAxisMode::STRETCH, 85.0f, 45.0f},
+        {L"纵向 TILE", NinePatchAxisMode::STRETCH, NinePatchAxisMode::TILE, 43.0f, 60.0f},
+        {L"横向 TILE_FIT", NinePatchAxisMode::TILE_FIT, NinePatchAxisMode::STRETCH, 85.0f, 45.0f},
+        {L"双轴 TILE", NinePatchAxisMode::TILE, NinePatchAxisMode::TILE, 85.0f, 60.0f},
+        {L"双轴 TILE_FIT", NinePatchAxisMode::TILE_FIT, NinePatchAxisMode::TILE_FIT, 85.0f, 60.0f},
+    };
+    float tileX = left + 90.0f;
+    for (const auto& tileCase : tileCases) {
+        auto image = createImage(tileTexture, tileX, bottom + 96.0f, tileCase.width, tileCase.height);
+        image->setPatchMargins(12.0f, 12.0f, 12.0f, 12.0f);
+        image->setPatchAxisMode(tileCase.horizontal, tileCase.vertical);
+        scene->addChild(image);
+        scene->addChild(createLabel(tileCase.label, tileX - 30.0f, bottom + 168.0f, tileCase.width + 60.0f, 24.0f, 14.0f, HorizontalAlignment::CENTER));
+        tileX += tileCase.width + 100.0f;
+    }
 
     LOG_I("ImageDemo started");
     engine->render();

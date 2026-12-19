@@ -7,7 +7,7 @@ _A cross-platform 3D GUI framework for automotive cockpits._
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)](docs/INTEGRATION.md)
 [![CMake](https://img.shields.io/badge/CMake-%E2%89%A53.10-064F8C?logo=cmake&logoColor=white)](#build-instructions)
 [![Platform](https://img.shields.io/badge/Platform-QNX%20%7C%20Windows%20%7C%20Linux-2D6CDF)](#platform-support)
-[![License](https://img.shields.io/badge/License-MIT-3FB950)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-3FB950)](LICENSE)
 
 ### ▶ [MORROW Showreel — Live Demo Gallery](https://yuhenmeili.github.io/videos/?cat=morrowui)
 
@@ -50,8 +50,9 @@ architecture and design constraints.
 **Effects**
 
 - Frosted glass: shared Kawase backdrop-blur chain with 3-level radius
-  quantization, Standard/LowCost/Off quality tiers, and dirty-signature
-  caching that makes static backgrounds free
+  quantization, Standard/LowCost/Off quality tiers, and on-demand refresh —
+  the background is drawn straight to the screen every frame and the blur
+  chain reruns only for the regions under the glass whose content changed
 - Shadows (underlay channel), flowing light, bounce, gear-shift effects,
   parallax, global color modulation
 - CPU and GPU 2D particle systems
@@ -112,12 +113,12 @@ Deep links (share straight to a view):
 Every sample under `samples/` is executable documentation for one engine
 capability; assets are copied next to the binaries at build time. Each demo has
 a walkthrough in `docs/samples/<Demo>.md` (index:
-[docs/README.md](docs/README.md) — in Chinese).
+[docs/samples/README.md](docs/samples/README.md) — in Chinese).
 
 | Demo | Focus | Key components |
 |---|---|---|
 | **AnimationEffectsDemo** | Animation toolkit: anchor scale, bounce, brake pedal, flowing light, frame animation | `MRAnchorPointScale` `MRBounce` `MRFlowingLight` `Tween` |
-| **BackblurDemo** | Kawase backdrop blur: segmented rendering, shared blur chain, tint fallback | `BackdropBlur` `BackdropBlurManager` |
+| **BackblurDemo** | Kawase backdrop blur: segmented rendering, shared blur chain, on-demand region refresh, tint fallback | `BackdropBlur` `BackdropBlurManager` |
 | **ControlsDemo** | Interactive controls: buttons, selection, menus, numeric input | `MRButton` `MRCheckBox` `MRRadioButton` `MRSpinBox` |
 | **DebugDemo** | Debug facilities: batch-statistics acceptance, on-demand rendering, F3 overlay, object snapshots | `BatchStatistics` `ObjectRegistry` |
 | **GLTFDemo** | GLTF/GLB 3D model loading and interaction | `MR3DSceneView` `Scene3DAsyncLoader` `OrbitController` |
@@ -224,10 +225,13 @@ The FPS / batch-statistics overlay is compiled in by default but starts hidden:
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture: layering, frame loop, batching, GPU resource model, threading boundaries, invariants (Chinese) |
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | Integration guide: public API contract, build options, migration & compatibility promises (Chinese) |
-| [docs/README.md](docs/README.md) | Samples index: how to run each demo and which components it exercises (Chinese) |
-| `docs/performance/` | Performance optimization directions and roadmap |
+| [docs/README.md](docs/README.md) | Documentation index: every doc grouped by kind, with a one-line summary (Chinese) |
+| [docs/road_map/](docs/road_map/) | Roadmap: directions and gaps that are not implemented yet (Chinese) |
+| [docs/design/](docs/design/) | Design docs and proposals for what has shipped (Chinese) |
+| [docs/analysis/](docs/analysis/) | Engine comparisons, research and status analyses (Chinese) |
+| [docs/samples/](docs/samples/) | Samples index: how to run each demo and which components it exercises (Chinese) |
 | `editor/` | MorrowEditor scene editor (Windows) |
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)

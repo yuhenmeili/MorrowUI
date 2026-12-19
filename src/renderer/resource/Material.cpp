@@ -4,29 +4,40 @@
 
 #include "morrow/Material.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <utility>
 
 #include "EmbeddedShaders.h"
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "GpuTypes.h"
-#include "Scene3DUBO.h"
+#include "MaterialInternal.h"
+#include "morrow/utils/Log.h"
 #include "Scene3DUBO.h"
 #include "MaterialUtil.h"
 #include "ssbo/SSBOLayoutComponent.h"
 
 namespace morrow {
 
-// 内部 GPU 状态（公共头不可见）：管线状态 + Scene3D 材质 UBO。
+// 内部 GPU 状态（公共头不可见）：program 句柄 + 管线状态 + Scene3D 材质 UBO。
 struct Material::GpuState {
+    HwGPUProgram shader{0};
+    HwGPUProgram batchShader{0};
     GraphicsPipelineState pipelineState;
     HwUBO scene3DMaterialUbo{0};
     Scene3DMaterialUBO scene3DMaterialData{};
     bool scene3DMaterialDirty = true;
 };
 
-Material::~Material() = default;
+Material::~Material() {
+    // 补齐删除出口：program 与 Scene3D 材质 UBO 均归本材质实例独占（句柄无
+    // 共享），删除统一经资源域出口（方案 A）。
+    GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
+    GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
+    GPUResourceDomain::current().deleteUBO(m_gpuState->scene3DMaterialUbo);
+}
 
 MaterialSharedPtr Material::create() {
     return MaterialSharedPtr(new Material());
@@ -109,6 +120,12 @@ VectorVariant Material::getVector(const std::string& name) const {
     return Vector4::ZERO;
 }
 
+void Material::removeVector(const std::string& name) {
+    if (m_vectorMap.erase(m_attributePrefix + name) > 0) {
+        ++m_uniformRevision;
+    }
+}
+
 void Material::setMatrix4(const std::string& name, const Matrix4& matrix) {
     const std::string key = m_attributePrefix + name;
     auto it = m_matrix4Map.find(key);
@@ -143,6 +160,12 @@ float Material::getFloat(const std::string& name) const {
         return it->second;
     }
     return 0.0f;
+}
+
+void Material::removeFloat(const std::string& name) {
+    if (m_floatMap.erase(m_attributePrefix + name) > 0) {
+        ++m_uniformRevision;
+    }
 }
 
 // ── 类型安全读取（P2：SSBO 字段绑定 / 声明式打包用）──
@@ -247,9 +270,17 @@ void Material::setShader(const std::string& shaderName) {
     if (m_shaderName != shaderName) {
         m_shaderName = shaderName;
         loadShader();
+        // 换名后源码已变：作废两个已编译程序，下次 apply / applyBatch 按新源码
+        // 重建。此前只重载源码不重建，绘制过的材质会一直用旧 program（运行期
+        // 换 shader 的现有路径：MRImage::setTexture 的纹理类型切换）。
+        // 删除经 GPUResourceDomain 出口（不变量 23）；命令 FIFO 保证删除晚于
+        // 旧 program 的全部使用命令，重建后新句柄不与在飞命令冲突。
+        GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
+        GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
+        m_gpuState->shader = HwGPUProgram{};
+        m_gpuState->batchShader = HwGPUProgram{};
         ++m_batchCompatibilityRevision;
         ++m_uniformRevision;
-        LOG_I("set shader {}", shaderName);
     }
 }
 
@@ -257,12 +288,12 @@ std::string Material::getShaderName() const {
     return m_shaderName;
 }
 
-HwGPUProgram Material::getShader() const {
-    return m_shader;
+HwGPUProgram MaterialInternal::shader(const Material& material) {
+    return material.m_gpuState->shader;
 }
 
-HwGPUProgram Material::getBatchShader() const {
-    return m_batchShader;
+HwGPUProgram MaterialInternal::batchShader(const Material& material) {
+    return material.m_gpuState->batchShader;
 }
 
 void Material::setBlendEnabled(bool enabled) {
@@ -330,8 +361,8 @@ const Scene3DMaterialUBO& Material::getScene3DMaterialUBO() const {
     return m_gpuState->scene3DMaterialData;
 }
 
-void Material::bindScene3DMaterialUBO(HwGPUProgram shader) {
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_shader;
+void Material::bindScene3DMaterialUBO() {
+    const HwGPUProgram targetShader = m_gpuState->shader;
     if (!targetShader.isValid()) {
         return;
     }
@@ -349,11 +380,11 @@ void Material::bindScene3DMaterialUBO(HwGPUProgram shader) {
     RENDERINGTHREAD->bindUBO(targetShader, m_gpuState->scene3DMaterialUbo, "Scene3DMaterial", kScene3DMaterialBindingPoint);
 }
 
-void Material::apply(HwGPUProgram shader) {
-    if (!shader.isValid() && (!m_shader.isValid())) {
-        m_shader = buildShader();
+void Material::apply() {
+    if (!m_gpuState->shader.isValid()) {
+        m_gpuState->shader = MaterialInternal::buildShader(*this);
     }
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_shader;
+    const HwGPUProgram targetShader = m_gpuState->shader;
     if (!targetShader.isValid()) {
         LOG_E("shader is missing");
         return;
@@ -411,11 +442,11 @@ void Material::apply(HwGPUProgram shader) {
     }
 }
 
-void Material::applyBatch(HwGPUProgram shader) {
-    if (!shader.isValid() && (!m_batchShader.isValid())) {
-        m_batchShader = buildShader(true);
+void Material::applyBatch() {
+    if (!m_gpuState->batchShader.isValid()) {
+        m_gpuState->batchShader = MaterialInternal::buildShader(*this, true);
     }
-    HwGPUProgram targetShader = shader.isValid() ? shader : m_batchShader;
+    const HwGPUProgram targetShader = m_gpuState->batchShader;
     if (!targetShader.isValid()) {
         LOG_E("shader is missing");
         return;
@@ -522,18 +553,67 @@ uint64_t Material::getUniformRevision() const {
     return m_uniformRevision;
 }
 
+void Material::collectParamNames(std::vector<std::string>& out) const {
+    out.reserve(out.size() + m_vectorMap.size() + m_floatMap.size() + m_intMap.size() +
+                m_matrix4Map.size() + m_intArrayMap.size());
+    // setter 存储键带 attributePrefix（"u_"），这里返回逻辑名（与 layout
+    // 绑定表的 materialProperty 同名空间），供合批护栏直接比对。
+    auto appendLogical = [this, &out](const std::string& key) {
+        if (key.rfind(m_attributePrefix, 0) == 0) {
+            out.emplace_back(key, m_attributePrefix.size(), key.size() - m_attributePrefix.size());
+        } else {
+            out.push_back(key);
+        }
+    };
+    for (const auto& entry : m_vectorMap) {
+        appendLogical(entry.first);
+    }
+    for (const auto& entry : m_floatMap) {
+        appendLogical(entry.first);
+    }
+    for (const auto& entry : m_intMap) {
+        appendLogical(entry.first);
+    }
+    for (const auto& entry : m_matrix4Map) {
+        appendLogical(entry.first);
+    }
+    for (const auto& entry : m_intArrayMap) {
+        appendLogical(entry.first);
+    }
+}
+
+namespace {
+// 单个纹理绑定的身份 + 内容修订哈希。unordered_map 遍历序不稳定，逐项独立哈希
+// 后由调用方异或折叠（与 getBatchCompatibilityHash 的纹理部分同法）。
+uint64_t textureEntryHash(const std::string& name, const TextureSharedPtr& texture) {
+    uint64_t textureHash = static_cast<uint64_t>(std::hash<std::string>{}(name));
+    textureHash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture.get())) + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
+    if (texture) {
+        textureHash ^= texture->getRevision() + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
+    }
+    return textureHash;
+}
+}  // namespace
+
 uint64_t Material::getRenderRevisionHash() const {
     uint64_t hash = m_batchCompatibilityRevision;
     hash ^= m_uniformRevision + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
     for (const auto& [name, texture] : m_textureMap) {
-        uint64_t textureHash = static_cast<uint64_t>(std::hash<std::string>{}(name));
-        textureHash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture.get())) + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
-        if (texture) {
-            textureHash ^= texture->getRevision() + 0x9e3779b97f4a7c15ULL + (textureHash << 6U) + (textureHash >> 2U);
-        }
-        hash ^= textureHash;
+        hash ^= textureEntryHash(name, texture);
     }
     return hash;
+}
+
+uint64_t Material::getTextureContentSignature() const {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    for (const auto& [name, texture] : m_textureMap) {
+        hash ^= textureEntryHash(name, texture);
+    }
+    return hash;
+}
+
+void Material::setBoundsMargin(float pixels) {
+    m_boundsMargin = std::max(pixels, 0.0f);
 }
 
 uint64_t Material::getRevision() const {
@@ -617,9 +697,9 @@ void Material::loadShader() {
     }
 }
 
-HwGPUProgram Material::buildShader(bool enableSSBO) {
-    const std::string vertexSource = MaterialUtil::normalizeShaderVersion(m_vertexShaderResource);
-    const std::string fragmentSource = MaterialUtil::normalizeShaderVersion(m_fragmentShaderResource);
+HwGPUProgram MaterialInternal::buildShader(Material& material, bool enableSSBO) {
+    const std::string vertexSource = MaterialUtil::normalizeShaderVersion(material.m_vertexShaderResource);
+    const std::string fragmentSource = MaterialUtil::normalizeShaderVersion(material.m_fragmentShaderResource);
     std::string vertexHead;
     std::string fragmentHead;
     MaterialUtil::appendDefaultPrecisionIfNeeded(vertexSource, vertexHead);
@@ -629,10 +709,10 @@ HwGPUProgram Material::buildShader(bool enableSSBO) {
         fragmentHead += "#define ENABLE_SSBO\n";
     }
     // 业务宏对两个变体一致注入，避免 SSBO/非 SSBO 路径行为分叉
-    for (const auto& define : m_defines) {
+    for (const auto& define : material.m_defines) {
         vertexHead += "#define " + define + "\n";
         fragmentHead += "#define " + define + "\n";
     }
-    return RENDERINGTHREAD->createGPUProgram(m_shaderName, MaterialUtil::buildShaderSource(vertexSource, vertexHead), MaterialUtil::buildShaderSource(fragmentSource, fragmentHead));
+    return RENDERINGTHREAD->createGPUProgram(material.m_shaderName, MaterialUtil::buildShaderSource(vertexSource, vertexHead), MaterialUtil::buildShaderSource(fragmentSource, fragmentHead));
 }
 }  // namespace morrow

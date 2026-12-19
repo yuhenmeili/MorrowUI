@@ -58,15 +58,14 @@ Widget* Component::getGameObject() const {
 
 void Component::setGameObject(Widget* gameObject) {
     m_gameObject = gameObject;
-    m_debugObject.setOwnerId(gameObject ? gameObject->getDebugObjectId() : 0);
 }
 
-DebugObjectId Component::getDebugObjectId() const {
-    return m_debugObject.id();
+void Component::setComponentTypeName(const std::string& typeName) {
+    m_componentTypeName = typeName;
 }
 
-void Component::setDebugTypeName(const std::string& typeName) {
-    m_debugObject.setTypeName(typeName);
+const std::string& Component::getComponentTypeName() const {
+    return m_componentTypeName;
 }
 
 // Explicit instantiations for commonly used transform component lookups.

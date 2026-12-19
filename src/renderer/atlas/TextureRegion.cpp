@@ -236,4 +236,39 @@ std::vector<int32_t> TextureRegion::findValue(const std::string& name) const {
     }
     return {};
 }
+
+namespace {
+// split 分量按语义名取值：.atlas 文件顺序 left, right, top, bottom
+int32_t splitComponent(const TextureRegion* region, int index) {
+    const std::vector<int32_t> split = region->findValue("split");
+    if (split.size() <= static_cast<size_t>(index)) {
+        return 0;
+    }
+    return split[static_cast<size_t>(index)];
+}
+}  // namespace
+
+bool TextureRegion::hasSplit() const {
+    return !findValue("split").empty();
+}
+
+int32_t TextureRegion::getSplitLeft() const {
+    return splitComponent(this, 0);
+}
+
+int32_t TextureRegion::getSplitRight() const {
+    return splitComponent(this, 1);
+}
+
+int32_t TextureRegion::getSplitTop() const {
+    return splitComponent(this, 2);
+}
+
+int32_t TextureRegion::getSplitBottom() const {
+    return splitComponent(this, 3);
+}
+
+std::vector<int32_t> TextureRegion::getPad() const {
+    return findValue("pad");
+}
 } // MORROWGUI

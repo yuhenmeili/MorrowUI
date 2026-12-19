@@ -4,13 +4,15 @@
 
 // Standard headers must come before windows.h (pulled in by tiny_gltf.h on MinGW).
 #include "GLTFLoader.h"
+#include "GltfThreadPool.h"
 #include "GpuTypes.h"
 
 #include <cstring>
-#include <thread>
+#include <vector>
 
 #include "morrow/DriverEnums.h"
 #include "morrow/utils/Log.h"
+#include "ThreadName.h"
 #include "tinygltf/tiny_gltf.h"
 
 namespace morrow {
@@ -24,16 +26,48 @@ static GLTFMaterial parseMaterial(const tinygltf::Model& model, const tinygltf::
 static SamplerMinFilter toMinFilter(int filter);
 static SamplerMagFilter toMagFilter(int filter);
 
+namespace {
+
+void runAsyncLoad(std::string path, GLTFLoadCallback callback) {
+    std::shared_ptr<GLTFScene> scene;
+    std::string error;
+    try {
+        scene = parse(path, error);
+    } catch (const std::exception& e) {
+        LOG_E("GLTFLoader: async parse '{}' threw: {}", path, e.what());
+        error = e.what();
+        scene.reset();
+    } catch (...) {
+        LOG_E("GLTFLoader: async parse '{}' threw an unknown exception", path);
+        error = "unknown exception during glTF parse";
+        scene.reset();
+    }
+    if (callback) {
+        try {
+            callback(std::move(scene), error);
+        } catch (const std::exception& e) {
+            LOG_E("GLTFLoader: async callback for '{}' threw: {}", path, e.what());
+        } catch (...) {
+            LOG_E("GLTFLoader: async callback for '{}' threw an unknown exception", path);
+        }
+    }
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 void GLTFLoader::loadAsync(const std::string& path, GLTFLoadCallback callback) {
-    std::thread([path, callback]() {
-        std::string error;
-        auto scene = parse(path, error);
-        callback(std::move(scene), error);
-    }).detach();
+    GltfThreadPool::instance().submit(
+        [path, callback = std::move(callback)]() mutable {
+            runAsyncLoad(std::move(path), std::move(callback));
+        });
+}
+
+void GLTFLoader::joinPending() {
+    GltfThreadPool::instance().joinAll();
 }
 
 std::shared_ptr<GLTFScene> GLTFLoader::loadSync(const std::string& path, std::string& outError) {

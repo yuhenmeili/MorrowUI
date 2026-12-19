@@ -9,6 +9,7 @@
 
 #include "BatchDataDefine.h"
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "morrow/utils/Log.h"
 #include "morrow/utils/Log.h"
 #include "RenderDeviceProxy.h"
@@ -18,15 +19,9 @@
 namespace morrow {
 VertexArray::~VertexArray() {
     if (m_vbo.isValid()) {
-        // 销毁顺序防护：引擎关闭后渲染线程可能已先于 UI 树析构，
-        // 此时 GPU 资源已随设备销毁，跳过删除命令即可。
-        auto renderingThread = GlobalObject::getInstance().getRenderingThread();
-        LOG_I("VA_DTOR: renderingThread={} device={}",
-              static_cast<bool>(renderingThread),
-              renderingThread ? static_cast<bool>(renderingThread->getDevice()) : false);
-        if (renderingThread && renderingThread->getDevice()) {
-            renderingThread->getDevice()->deleteVBO(m_vbo);
-        }
+        // 删除统一经资源域出口（方案 A）：设备存活则转发，引擎已关停则
+        // 计数丢弃——判断逻辑只存在于 GPUResourceDomain 一处。
+        GPUResourceDomain::current().deleteVBO(m_vbo);
         m_vbo = HwVBO{0};
     }
 }
@@ -88,7 +83,12 @@ void VertexArray::updateFromMeshes(std::shared_ptr<FrameState> frameState, HwGPU
     bool hasColors = false;
     bool hasUVs = false;
     bool hasNormals = false;
+    // 批内 drawMode 以第一个有效 mesh 为基准（批分组哈希
+    // Mesh::getBatchCompatibilityHash 已含 drawMode，正常不会混批）。
+    // 不能用硬编码哨兵值初始化：此前以 TRIANGLES 起始，全 POINTS 批
+    // （GearsShine/GearsSelect 等）的首个 mesh 会触发 "was 4, now 0" 误报。
     PrimitiveType drawMode = PrimitiveType::TRIANGLES;
+    bool drawModeInitialized = false;
 
     for (const auto& meshFilter : meshFilters) {
         if (meshFilter && meshFilter->getMesh()) {
@@ -101,10 +101,12 @@ void VertexArray::updateFromMeshes(std::shared_ptr<FrameState> frameState, HwGPU
             hasUVs = hasUVs || !mesh->getUVs().empty();
             hasNormals = hasNormals || !mesh->getNormals().empty();
             // 防御性检查：同一批次中 drawMode 应保持一致
-            if (totalVertexCount > 0 && mesh->getDrawMode() != drawMode) {
+            if (!drawModeInitialized) {
+                drawMode = mesh->getDrawMode();
+                drawModeInitialized = true;
+            } else if (mesh->getDrawMode() != drawMode) {
                 LOG_WARN("VertexArray: mismatched drawMode in batch, was {}, now {}", static_cast<int>(drawMode), static_cast<int>(mesh->getDrawMode()));
             }
-            drawMode = mesh->getDrawMode();
         }
     }
 

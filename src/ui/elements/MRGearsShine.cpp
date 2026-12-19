@@ -69,6 +69,9 @@ void MRGearsShine::initialize()
     m_material->setFloat("pointSize", m_options->pointSize);
     m_material->setFloat("pointSizeHighlight", m_options->pointSizeHighlight);
     m_material->setVector("pointColorHighlight", m_options->pointColorHighlight);
+    // gears_shine.vert 沿法线对顶点位移（13 + 4 px 以内）并放大点尺寸，超出
+    // Transform 尺寸的部分需计入包围盒（背景模糊的区域 / 相交判定依赖）
+    m_material->setBoundsMargin(17.0f + m_options->pointSize + m_options->pointSizeHighlight);
 
     auto timeTween = Tween::create(0.0f, 1.0f, 1.0f);
     timeTween->setLoop(-1);

@@ -5,9 +5,11 @@
 #include "SceneDisplayQuad.h"
 
 #include <algorithm>
+#include "MaterialInternal.h"
 #include <utility>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "RenderDeviceProxy.h"
 #include "Vector2.h"
 #include "Vector3.h"
@@ -18,7 +20,10 @@ namespace morrow {
 
 SceneDisplayQuad::SceneDisplayQuad() = default;
 
-SceneDisplayQuad::~SceneDisplayQuad() = default;
+SceneDisplayQuad::~SceneDisplayQuad() {
+    // 补齐删除出口（原 default 析构泄漏 VBO）：删除统一经资源域出口（方案 A）。
+    GPUResourceDomain::current().deleteVBO(m_vbo);
+}
 
 void SceneDisplayQuad::rebuild(float displayWidth, float displayHeight) {
     m_material = Material::create("scene3d_display");
@@ -78,7 +83,7 @@ bool SceneDisplayQuad::draw(HwTexture2D colorTexture, const Camera* camera, Tran
     m_material->setInt("texture", 0);
     m_material->apply();
 
-    auto shader = m_material->getShader();
+    const HwGPUProgram shader = MaterialInternal::shader(*m_material);
     if (!shader) {
         return false;
     }

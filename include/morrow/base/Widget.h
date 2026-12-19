@@ -10,7 +10,6 @@
 #include "morrow/scene3d/FrameState.h"
 #include "MathUtils.h"
 #include "Rect.h"
-#include "morrow/debug/ObjectRegistry.h"
 
 namespace morrow {
 class Interaction;
@@ -38,14 +37,15 @@ public:
 
     bool getVisible() const;
 
+    /// 自身可见性（不含父链继承；继承可见性用 getVisible()）。
+    bool getSelfVisible() const;
+
     const std::string& getUuid() const;
 
     const std::string& getWidgetName() const;
 
-    DebugObjectId getDebugObjectId() const;
-
-    /// Snapshot 前同步类型、名称和树关系；仅用于调试，不改变对象所有权。
-    void refreshDebugObjectTree(DebugObjectId parentId = 0);
+    /// 控件类型名（各控件构造时经 setWidgetType 写入，如 "MRButton"）。
+    const std::string& getWidgetType() const;
 
     int32_t getDisplayLayer() const;
 
@@ -65,6 +65,13 @@ public:
     virtual void addChild(std::shared_ptr<Widget> widget);
 
     virtual bool removeChild(std::shared_ptr<Widget> widget);
+
+    /// 递归断开子树的父子引用环并清空 children（关停协议阶段 2 专用）。
+    /// 子节点经 addChild 持有父节点强引用（Widget.cpp addChild），树是一张
+    /// 引用环图，仅释放根引用不会析构整棵树；关停时由引擎在此显式断环，
+    /// 使子树自底向上析构、GPU 资源删除经资源域出口正常入队。
+    /// 运行期慎用：会直接析构整棵子树（等价于逐个 removeChild）。
+    void detachChildrenRecursive();
 
     void removeFromStage();
 
@@ -137,7 +144,6 @@ private:
     /// 兄弟的绘制顺序），由 setDisplayLayer 在传播结束后统一排一次。
     void propagateDisplayLayer(int32_t previousLayer, int32_t newLayer);
 
-    DebugObjectHandle m_debugObject{DebugObjectCategory::Widget, "MRWidget"};
     std::string m_uniqueID = Math::generate_uuid();
 };
 }  // namespace morrow

@@ -18,8 +18,12 @@
 #include "ResourceRegistry.h"
 #include "ShaderBinaryCache.h"
 
+#include <utility>
+#include <vector>
+
 namespace morrow {
 class GLRenderDevice;
+class GlSSBO;
 // ---------------------------------------------------------------------------
 // GLRenderDevice – OpenGL/GLES 渲染后端的唯一公共类。
 // 持有 ResourceRegistry，负责 Handle ↔ GL 对象的映射。
@@ -88,7 +92,6 @@ public:
 
     void deletGPUProgram(HwGPUProgram program);
 
-    SSBOReflectedLayout reflectSSBOBlock(HwGPUProgram program, const std::string& blockName);
 
     // All uniform setting via name (GPUProgramParam removed)
     void setGPUProgramParamAsInt(HwGPUProgram program, const std::string& uniformName, int32_t value);
@@ -118,12 +121,22 @@ public:
 
     void bindUBO(HwGPUProgram program, HwUBO ubo, const std::string& blockName, uint32_t bindingPoint);
 
+    /// 删除 UBO（GL 线程）：销毁注册表槽位，GL 缓冲随 ~GlUBO 删除
+    void deleteUBO(HwUBO ubo);
+
     //---------------------------------------------------SSBO---------------------------------------------------
     HwSSBO createSSBOSync();
 
     void createSSBORender(HwSSBO handle);
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint);
+
+    /// 删除 SSBO（GL 线程）：销毁注册表槽位，GL 缓冲与分段 fence 随 ~GlSSBO 删除
+    void deleteSSBO(HwSSBO ssbo);
+
+    /// 帧边界（GL 线程）：对本帧已写入的 SSBO 环形分段插入 fence，并推进帧序号。
+    /// 由 RenderDeviceProxy 在帧末（executeFrame 后 / 单线程 endFrame 内）调用。
+    void endSSBOFrame();
 
     void* insertFence();
 
@@ -142,12 +155,22 @@ public:
 
     void unbindRenderTarget();
 
+    /// 帧末自检：RT 绑定栈应为空（bind/unbind 成对）；不为空打日志并回卷到
+    /// 默认帧缓冲，不让未配对绑定跨帧累积（5.7 方案 2）
+    void rollbackUnbalancedRenderTarget();
+
     // 深度/状态
     void clearDepth();
 
     // ── 内部辅助 ──
     ResourceRegistry& getRegistry() {
         return m_registry;
+    }
+
+    /// 关停审计：统计注册表内仍存活的 GPU 对象（应在渲染线程空闲时调用）
+    uint32_t auditLiveGpuResources(const char* context) const {
+        m_registry.logAllocationStats(context);
+        return m_registry.logLiveResources(context);
     }
 
 private:
@@ -158,6 +181,11 @@ private:
 
         static constexpr uint32_t kMaxTextureUnits = 8;
         HwTexture2D currentTextures[kMaxTextureUnits] = {};
+
+        // 当前激活纹理单元编号（glActiveTexture 的最后一次调用）：直绑路径
+        //（上传/子区域更新/RT 创建）之外唯一作用在"当前激活单元"上的 GL 调用
+        // 是 createRenderTargetRender 末尾的解绑，需要据此同步对应缓存项。
+        uint32_t activeTextureUnit = 0;
 
         bool blendEnabled = false;
         bool blendStateValid = false;
@@ -202,9 +230,21 @@ private:
 
     GLStateCache m_stateCache;
 
+    /// 恢复记录：unbind 时弹出，恢复该层记录的 FBO 与 viewport。
+    /// previous 无效表示上一层是默认帧缓冲。
+    struct RenderTargetScope {
+        HwRenderTarget previous{0};
+        GLint viewportBefore[4] = {0, 0, 0, 0};
+    };
+
     PlatformSharedPtr m_platform;
+    // 当前绑定的 RT（栈顶之外单独记录：resolve 与 createRenderTargetRender 需要）
     HwRenderTarget m_boundRenderTarget{0};
-    GLint m_viewportBeforeRenderTarget[4] = {0, 0, 0, 0};
+    // 渲染目标绑定栈（bind 压入 / unbind 弹出，bind 与 unbind 须成对）。
+    // 溢出时退化：不压栈、unbind 后由帧末回卷兜底（不变量 13，打日志）。
+    static constexpr size_t kRenderTargetStackDepth = 8;
+    RenderTargetScope m_renderTargetStack[kRenderTargetStackDepth];
+    size_t m_renderTargetStackTop = 0;
     ResourceRegistry m_registry;
     // glProgramBinary 磁盘缓存（内容哈希键，源码变化自动失效）
     ShaderBinaryCache m_shaderBinaryCache;
@@ -213,6 +253,24 @@ private:
     bool upLoadTexture(GlTexture2D* textureImp, const TextureData& data);
 
     bool upLoadOESTexture(GlTexture2D* textureImp, const TextureData& data);
+
+    // ── SSBO 持久映射环形分段（仅 GL 线程访问，见 updateSSBO/endSSBOFrame）──
+    void ensureSSBOStorage(GlSSBO* glSsbo, size_t size);
+
+    /// 单段 fence 等待上限：稳态下该段 3 帧前写入、早已 signal，立即返回；
+    /// 只有渲染线程领先 GPU 超过 2 帧时才会短暂阻塞。
+    static constexpr uint64_t kSSBOSectionWaitTimeoutNs = 50ULL * 1000 * 1000;
+
+    uint32_t m_ssboFrameSequence = 0;
+    GLint m_ssboOffsetAlignment = 0;
+    bool m_ssboPersistentBroken = false;
+    bool m_ssboVersionValidated = false;
+    std::vector<std::pair<HwSSBO, uint32_t>> m_ssboFrameSectionWrites;
+    // 诊断计数（不变量 13/20），析构时汇总输出
+    uint64_t m_ssboPersistentCreateCount = 0;
+    uint64_t m_ssboPersistentRecreateCount = 0;
+    uint64_t m_ssboSectionWaitCount = 0;
+    uint64_t m_ssboSectionWaitTimeoutCount = 0;
 
     void enableBlend();
 

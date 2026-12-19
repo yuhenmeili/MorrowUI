@@ -11,7 +11,6 @@
 #include <variant>
 #include <vector>
 
-#include "morrow/ResourceHandle.h"
 #include "morrow/Texture.h"
 #include "Vector2.h"
 #include "Vector3.h"
@@ -22,6 +21,10 @@ class SSBOLayoutComponent;
 using SSBOLayoutComponentSharedPtr = std::shared_ptr<const SSBOLayoutComponent>;
 
 struct Scene3DMaterialUBO;
+
+// 引擎内部入口（实现头 MaterialInternal.h 定义）：program 句柄的转交点，
+// 句柄值不进公共 API。见 ARCHITECTURE.md §8.1 与 INTEGRATION.md §3。
+struct MaterialInternal;
 
 struct IntArrayData {
     std::string name;
@@ -46,12 +49,20 @@ public:
 
     bool hasTexture(const std::string& name) const;
 
+    /// 是否绑定了任何纹理。背景模糊只需为带纹理的渲染项计算内容签名与包围盒。
+    [[nodiscard]] bool hasTextures() const { return !m_textureMap.empty(); }
+
     // Vector相关方法
     void setVector(const std::string& name, const Vector2& value);
 
     void setVector(const std::string& name, const Vector3& value);
 
     void setVector(const std::string& name, const Vector4& value);
+
+    /// 移除已设置的向量参数（不存在时无操作）。真正移除时递增 uniform 修订号。
+    /// 用于控件切换绘制路径后清理不再适用的参数（如九宫格关闭时的 patch* 参数），
+    /// 避免 SSBO 合批参数绑定护栏对未消费参数告警（不变量 22）。
+    void removeVector(const std::string& name);
 
     VectorVariant getVector(const std::string& name) const;
 
@@ -63,6 +74,9 @@ public:
     void setFloat(const std::string& name, float value);
 
     float getFloat(const std::string& name) const;
+
+    /// 移除已设置的浮点参数（不存在时无操作）。语义同 removeVector。
+    void removeFloat(const std::string& name);
 
     // ── 类型安全读取（SSBO 字段绑定 / 声明式打包用，P2）──
     // 缺失或类型不匹配时返回 false / 回退默认值，不抛 std::bad_variant_access。
@@ -93,10 +107,6 @@ public:
 
     std::string getShaderName() const;
 
-    HwGPUProgram getShader() const;
-
-    HwGPUProgram getBatchShader() const;
-
     void setBlendEnabled(bool enabled);
 
     void setBlendFunc(BlendFactor srcRgbFactor, BlendFactor dstRgbFactor, BlendFactor srcAlphaFactor, BlendFactor dstAlphaFactor);
@@ -117,12 +127,12 @@ public:
 
     const Scene3DMaterialUBO& getScene3DMaterialUBO() const;
 
-    void bindScene3DMaterialUBO(HwGPUProgram shader = HwGPUProgram{0});
+    void bindScene3DMaterialUBO();
 
     // 应用材质参数到Shader
-    void apply(HwGPUProgram shader = HwGPUProgram{0});
+    void apply();
 
-    void applyBatch(HwGPUProgram shader = HwGPUProgram{0});
+    void applyBatch();
 
     bool isEqual(std::shared_ptr<Material> other);
 
@@ -138,8 +148,24 @@ public:
     /// Rendering fingerprint including material state and referenced textures.
     uint64_t getRenderRevisionHash() const;
 
+    /// 纹理内容签名：各绑定 Texture 的身份与内容修订号（同一 Texture 换帧内容 →
+    /// 签名变化）。只含纹理这一项，不折叠 uniform / 管线状态，便于调用方对
+    /// "内容换帧"单独处理（如按区域豁免）。
+    uint64_t getTextureContentSignature() const;
+
+    /// 包围盒余量（屏幕像素）：shader 内的顶点位移会超出 Transform 尺寸时，由组件
+    /// 声明超出量，供背景模糊的区域 / 相交判定外扩渲染项包围盒。默认 0。
+    void setBoundsMargin(float pixels);
+
+    [[nodiscard]] float getBoundsMargin() const { return m_boundsMargin; }
+
     /// Compatibility alias for existing callers.
     uint64_t getRevision() const;
+
+    /// 诊断：收集已设置的标量/向量/矩阵/数组参数名（无序，setter 逻辑名，
+    /// 不含 attributePrefix）。SSBO 合批路径只消费 layout 绑定表字段与纹理
+    /// （ARCHITECTURE.md 不变量 22），未登记参数会被静默丢弃；合批护栏据此判定违规。
+    void collectParamNames(std::vector<std::string>& out) const;
 
     bool isSSBOShader() const;
 
@@ -148,7 +174,9 @@ public:
     SSBOLayoutComponentSharedPtr getSSBOLayout() const;
 
 private:
-    /// 内部 GPU 状态（管线状态 + Scene3D 材质 UBO），对公共头不可见。
+    friend struct MaterialInternal;
+
+    /// 内部 GPU 状态（program 句柄 + 管线状态 + Scene3D 材质 UBO），对公共头不可见。
     struct GpuState;
     std::unique_ptr<GpuState> m_gpuState;
 
@@ -158,10 +186,6 @@ private:
 
     void loadShader();
 
-    HwGPUProgram buildShader(bool enableSSBO = false);
-
-    HwGPUProgram m_shader{0};
-    HwGPUProgram m_batchShader{0};
     std::unordered_map<std::string, TextureSharedPtr> m_textureMap;
     std::unordered_map<std::string, VectorVariant> m_vectorMap;
     std::unordered_map<std::string, float> m_floatMap;
@@ -176,6 +200,7 @@ private:
     std::string m_fragmentShaderResource;
     uint64_t m_batchCompatibilityRevision = 1;
     uint64_t m_uniformRevision = 1;
+    float m_boundsMargin = 0.0f;
     mutable uint64_t m_cachedBatchCompatibilityRevision = 0;
     mutable uint64_t m_cachedBatchCompatibilityHash = 0;
     SSBOLayoutComponentSharedPtr m_ssboLayout;

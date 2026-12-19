@@ -3,18 +3,16 @@ add_subdirectory(math)
 
 set(MORROW_LIB_NAME "morrow")
 
-# 诊断/调试设施默认跟随构建类型：Release 系构建默认裁掉（对象注册的
-# 锁+分配开销、DebugPlane 的启动布局成本与体积），Debug 保持默认开启。
-# 可用 -DMORROW_ENABLE_OBJECT_DIAGNOSTICS=ON 等显式覆盖。
+# 调试设施默认跟随构建类型：Release 系构建默认裁掉（DebugPlane 的启动
+# 布局成本与体积），Debug 保持默认开启。可用 -DMORROW_ENABLE_DEBUG_OVERLAY=ON
+# 显式覆盖。场景 dump（SceneDumper）不设编译开关：关闭时每帧只有一次
+# bool 判断，运行期经 EngineOptions 按需启用。
 if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
-    set(MORROW_DIAGNOSTICS_DEFAULT OFF)
     set(MORROW_DEBUG_OVERLAY_DEFAULT OFF)
 else()
-    set(MORROW_DIAGNOSTICS_DEFAULT ON)
     set(MORROW_DEBUG_OVERLAY_DEFAULT ON)
 endif()
 
-option(MORROW_ENABLE_OBJECT_DIAGNOSTICS "Enable lightweight ObjectRegistry snapshots" ${MORROW_DIAGNOSTICS_DEFAULT})
 option(MORROW_ENABLE_DEBUG_OVERLAY "Compile the runtime FPS/batch debug overlay" ${MORROW_DEBUG_OVERLAY_DEFAULT})
 option(MORROW_ENABLE_BASISU "Compile the Basis/KTX2 transcoder (.basis/.ktx2 texture support)" ON)
 
@@ -67,7 +65,7 @@ file(GLOB_RECURSE GLTF_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gltf/*.
 set(PLATFORM_SRC
     platform/PlatformFactory.cpp
     platform/Platform.cpp
-    platform/Window.cpp
+    platform/PlatformWindow.cpp
     platform/InputEventsManager.cpp
     platform/utils/OpenglUtils.cpp)
 
@@ -115,7 +113,9 @@ if(MORROW_PLATFORM STREQUAL "QNX")
     endif()
     file(GLOB_RECURSE EGL_SOURCES "platform/egl/*.cpp")
     list(APPEND PLATFORM_SRC ${EGL_SOURCES})
-    list(APPEND PLATFORM_LIBS screen EGL GLESv2 m)
+    # QNX 7.1 的 libc++ 把 std::filesystem 拆到独立的 libc++fs 库，
+    # 用到 std::filesystem 的翻译单元（SceneDumper/ShaderBinaryCache 等）链接时缺符号。
+    list(APPEND PLATFORM_LIBS screen EGL GLESv2 m c++fs)
 
     list(APPEND MORROW_PRIVATE_PLATFORM_DEFINES OPENGL_EGL QNX)
 elseif(MORROW_PLATFORM STREQUAL "Linux")
@@ -211,7 +211,7 @@ add_library(${MORROW_LIB_NAME} STATIC ${MORROW_SRC})
 add_dependencies(${MORROW_LIB_NAME} morrow_generate_embedded_shaders)
 
 # M1 门禁：公共面（include/morrow 全量头）必须零 GLES/EGL/GL/GLFW 词汇
-# （docs/road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8）。
+# （docs/design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8）。
 file(GLOB_RECURSE MORROW_PUBLIC_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/include/morrow/*.h)
 add_custom_target(morrow_gate_public_api
@@ -221,6 +221,7 @@ add_custom_target(morrow_gate_public_api
         -DAPI_GATE_FATAL=ON
         -P ${CMAKE_SOURCE_DIR}/cmake/CheckPublicApiGLFree.cmake
     COMMENT "M1 gate: public headers (include/morrow) must be GL/EGL/GLFW-free"
+    VERBATIM
 )
 add_dependencies(${MORROW_LIB_NAME} morrow_gate_public_api)
 
@@ -232,6 +233,7 @@ add_custom_target(morrow_gate_public_surface
         -DENTRIES_FILE=${CMAKE_SOURCE_DIR}/cmake/morrow_public_entries.cmake
         -P ${CMAKE_SOURCE_DIR}/cmake/CheckPublicApiSurface.cmake
     COMMENT "M3 gate: every public header must be entry-listed or reachable"
+    VERBATIM
 )
 add_dependencies(${MORROW_LIB_NAME} morrow_gate_public_surface)
 
@@ -248,11 +250,6 @@ if(MORROW_ENABLE_BASISU)
         PRIVATE BASISD_SUPPORT_KTX2=${BASISD_SUPPORT_KTX2})
 else()
     target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_BASISU=0)
-endif()
-if(MORROW_ENABLE_OBJECT_DIAGNOSTICS)
-    target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_OBJECT_DIAGNOSTICS=1)
-else()
-    target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_OBJECT_DIAGNOSTICS=0)
 endif()
 if(MORROW_ENABLE_DEBUG_OVERLAY)
     target_compile_definitions(${MORROW_LIB_NAME} PUBLIC MORROW_ENABLE_DEBUG_OVERLAY=1)
@@ -276,7 +273,7 @@ target_link_libraries(${MORROW_LIB_NAME}
 # Phase 2 门禁（M2/M3/M4，M1 见上方 morrow_gate_public_api）
 #   M2 负向编译：仅凭公共 include 路径不得触及实现私有头
 #   （M3/M4 include 图门禁与 M5 一致性测试为临时验证设施，验证完成后已按评审移除）
-# 详见 docs/road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8。
+# 详见 docs/design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §8。
 # ---------------------------------------------------------------------------
 file(WRITE "${CMAKE_BINARY_DIR}/gate_negative.cpp"
 "#include \"morrow/Engine.h\"

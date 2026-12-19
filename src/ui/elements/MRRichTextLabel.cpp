@@ -429,7 +429,6 @@ void MRRichTextLabel::rebuildLayout() {
     if (!reachedLineLimit) {
         finishLine(false);
     }
-    font->FlushPendingUploads();
 
     for (const auto& line : lines) {
         m_textWidth = std::max(m_textWidth, line.width);

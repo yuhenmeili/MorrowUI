@@ -25,6 +25,9 @@ class EditorShell;
 struct SceneTreeRow {
     std::string nodeId;
     std::shared_ptr<MRButton> button;
+    /// 行尾可见性眼睛（点击切换 visible，不改变选中）。
+    std::shared_ptr<MRButton> eye;
+    bool hidden = false;
 };
 
 class SceneTreePanel : public EditorPanel {
@@ -50,6 +53,9 @@ public:
     void createChild(const NodeTypeDescriptor& descriptor, const std::string& parentId);
 
 private:
+    /// 切换节点 visible 并同步运行时预览/面板（Godot 场景树眼睛语义）。
+    void toggleVisibility(const std::string& nodeId, bool visible);
+
     friend class EditorShell;
 
     std::shared_ptr<UIWidget>& panel = m_root;

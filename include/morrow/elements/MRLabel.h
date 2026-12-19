@@ -29,6 +29,8 @@ public:
     /// 创建一个空文本组件。
     MRLabel();
 
+    ~MRLabel() override;
+
     /// 设置显示文字和字体名称。
     void setText(const std::wstring& text, const std::string& fontName = "default");
 
@@ -60,7 +62,7 @@ public:
     /// 设置允许显示的最大行数；0 表示不限制。
     void setMaxLines(int maxLines);
 
-    // 文字阴影（SDF 图集采样，见 docs/road_map/TEXT_SHADOW_DESIGN_PROPOSAL.md）
+    // 文字阴影（SDF 图集采样，见 docs/design/TEXT_SHADOW_DESIGN_PROPOSAL.md）
     /// 设置阴影颜色；alpha = 0 时关闭阴影（默认）。
     void setTextShadowColor(const Vector4& color);
 
@@ -73,9 +75,23 @@ public:
     /// 设置阴影相对字形的扩展/收缩（px）。
     void setTextShadowSpread(float spread);
 
+    // 文字描边与柔化（SDF 距离场，font shader 逐实例参数）
+    /// 设置描边颜色；alpha = 0 或宽度为 0 时关闭描边（默认）。
+    void setOutlineColor(const Vector4& color);
+
+    /// 设置描边宽度（px，控件像素）；0 = 关闭描边。
+    void setOutlineWidth(float width);
+
+    /// 设置边缘过渡带宽（px）。默认 0.5 = 与无描边时的抗锯齿一致；
+    /// 调大整体变柔（配合同色半透明描边即柔光 / 光晕效果）。
+    void setOutlineSoftness(float softness);
+
     // 文本测量
     /// 获取当前文本布局占用的宽度和高度。
     Vector2 getTextExtents() const;
+
+    /// 获取当前显示文本。
+    const std::wstring& getText() const;
 
     /// 每帧按需更新文本布局、对齐和字形网格。
     void update(FrameStateSharedPtr frameState) override;
@@ -90,9 +106,21 @@ private:
     /// 在文字渲染项之前提交阴影渲染项（先阴影后文字，自然收集顺序）
     void submitTextShadow(FrameStateSharedPtr frameState);
 
+    /// 把字体的全部图集页绑到文字与阴影材质（texture / texturePage1…）。
+    /// 页数变化时在 update 里重绑；同字体 Label 的纹理表恒相同，合批不受分页影响。
+    void BindPageTextures();
+
     std::shared_ptr<DynamicFont> m_font;
-    // DynamicFont 扩容后会替换 FontTexture 并重新计算字形 UV。
-    uint64_t m_fontAtlasVersion = 0;
+    // 已绑定的图集页数；与字体的 GetPageCount() 不一致时下一帧重绑
+    uint32_t m_boundPageCount = 0;
+    // 本 Label 用到的图集页掩码（登记到字体，供页回收选页）
+    uint32_t m_pageUsageMask = 0;
+    // 尚未就绪（Pending）的字形码点：有字形刚落盘时只重建 Mesh，不重新布局
+    //（就绪前后 advance 不变）。列表为空后零开销。
+    std::vector<int32_t> m_waitingGlyphs;
+    uint64_t m_glyphReadyEpoch = 0;
+    // 字体布局代次快照：页回收使字形记录失效时触发重新布局
+    uint64_t m_layoutEpochSeen = 0;
     std::wstring m_text;
     std::string m_fontName;
     float m_fontSize = 32.0f;

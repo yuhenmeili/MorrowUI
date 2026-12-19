@@ -36,6 +36,7 @@ struct AtlasFrame {
     int32_t originalWidth = 0, originalHeight = 0;
     int32_t degrees = 0;
     bool rotate = false;
+    /// 帧扩展字段（split / pad 等，libGDX/Spine 约定），由解析器填充，经 findValue 读取
     std::vector<std::string> names;
     std::vector<std::vector<int32_t>> values;
     bool flip = false;

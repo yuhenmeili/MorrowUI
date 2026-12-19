@@ -9,7 +9,7 @@
 
 #include "morrow/DriverEnums.h"
 #include "morrow/GlobalDefine.h"
-#include "morrow/ResourceHandle.h"
+#include "ResourceHandle.h"
 #include "Matrix4.h"
 
 namespace morrow {

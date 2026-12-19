@@ -33,6 +33,10 @@ bool Widget::getVisible() const {
     return true;
 }
 
+bool Widget::getSelfVisible() const {
+    return m_visible;
+}
+
 void Widget::update(FrameStateSharedPtr frameState) {
     m_componentManager->updateComponents(frameState);
     for (auto& child : m_children) {
@@ -57,7 +61,6 @@ const std::string& Widget::getUuid() const {
 
 void Widget::setWidgetName(std::string widgetName) {
     m_widgetName = std::move(widgetName);
-    m_debugObject.setName(m_widgetName);
 }
 
 void Widget::onFocusChanged(bool /*focused*/) {
@@ -67,37 +70,28 @@ const std::string& Widget::getWidgetName() const {
     return m_widgetName;
 }
 
-DebugObjectId Widget::getDebugObjectId() const {
-    return m_debugObject.id();
+const std::string& Widget::getWidgetType() const {
+    return m_widgetType;
 }
 
 void Widget::setWidgetType(std::string widgetType) {
     m_widgetType = std::move(widgetType);
-    m_debugObject.setTypeName(m_widgetType);
-}
-
-void Widget::refreshDebugObjectTree(DebugObjectId parentId) {
-    m_debugObject.setTypeName(m_widgetType);
-    m_debugObject.setName(m_widgetName);
-    m_debugObject.setParentId(parentId);
-    const auto selfId = getDebugObjectId();
-    for (const auto& child : m_children) {
-        if (child)
-            child->refreshDebugObjectTree(selfId);
-    }
 }
 
 void Widget::addChild(std::shared_ptr<Widget> widget) {
     widget->removeFromStage();
     widget->m_parent = shared_from_this();
-    widget->m_debugObject.setParentId(getDebugObjectId());
-    m_children.emplace_back(widget);
-    std::stable_sort(m_children.begin(), m_children.end(), sortChildren);
     // 层级跟随（挂载）：非零层父节点收编仍处于默认层的子节点，覆盖
-    // "先设置父层、后挂载子控件"的顺序；显式分层的子节点不受影响
+    // "先设置父层、后挂载子控件"的顺序；显式分层的子节点不受影响。
+    // 必须先于入列排序：若先排序，新子节点以旧层 0 参与排序会排到已跟随
+    // 父层的兄弟之前，随后提升到父层时同层 stable_sort 保序，错误顺序被
+    // 固化——每挂一个子节点就插到最前，兄弟整体逆序（弹窗背景盖住内容、
+    // 遮罩压住面板且先被命中）。
     if (m_displayLayer != 0 && widget->m_displayLayer == 0) {
         widget->setDisplayLayer(m_displayLayer);
     }
+    m_children.emplace_back(widget);
+    std::stable_sort(m_children.begin(), m_children.end(), sortChildren);
     requestRender("addChild");
 }
 
@@ -106,13 +100,25 @@ bool Widget::removeChild(std::shared_ptr<Widget> widget) {
         auto iter = std::find(m_children.begin(), m_children.end(), widget);
         if (iter != m_children.end()) {
             widget->m_parent = nullptr;
-            widget->m_debugObject.setParentId(0);
             m_children.erase(iter);
             requestRender("removeChild");
             return true;
         }
     }
     return false;
+}
+
+void Widget::detachChildrenRecursive() {
+    // 先递归处理子树（孙辈持子节点强引用），再断开本层子节点指向自己的
+    // 父引用，最后清空 children —— 子树自底向上析构，~Widget 连锁触发，
+    // GPU 资源删除经资源域出口在设备存活时入队（关停协议阶段 2）。
+    for (auto& child : m_children) {
+        if (child) {
+            child->detachChildrenRecursive();
+            child->m_parent = nullptr;
+        }
+    }
+    m_children.clear();
 }
 
 int32_t Widget::getDisplayLayer() const {

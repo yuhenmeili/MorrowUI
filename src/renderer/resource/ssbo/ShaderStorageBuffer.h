@@ -43,6 +43,8 @@ class ShaderStorageBuffer {
 public:
     ShaderStorageBuffer();
 
+    ~ShaderStorageBuffer();
+
     void resize(size_t size);
 
     void update();

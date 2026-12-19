@@ -42,12 +42,19 @@ NodeTypeCatalog::NodeTypeCatalog() {
     };
 
     add("SceneNode3D", "Node", "Core", "A non-rendering scene container used to organize child nodes.");
+    add("MRAnimationPlayer", "Animation Player", "Animation", "Plays an Animation clip that animates node properties over time.",
+        {{"animation_id", ""}, {"autoplay", "false"}, {"speed", "1.0"}});
+    add("MRSceneInstance", "Scene Instance", "Core", "Renders another .scene file as a reusable read-only sub-tree.",
+        {{"scene_path", ""}, {"size", "Vector2(480.0, 320.0)"}});
 
     add("MRButton", "Button", "Basic Controls", "A clickable text button.",
         {{"background_color", "Color(0.16, 0.31, 0.63, 1.0)"}, {"font_size", "18"}, {"size", "Vector2(180.0, 48.0)"}, {"text", "Button"}});
     add("MRLabel", "Label", "Basic Controls", "A text display control.", {{"font_size", "22"}, {"size", "Vector2(180.0, 40.0)"}, {"text", "Label"}});
-    add("MRImage", "Image", "Basic Controls", "A rectangular image control.", {{"size", "Vector2(180.0, 120.0)"}, {"texture_asset", ""}});
+    add("MRImage", "Image", "Basic Controls", "A rectangular image control with optional nine-patch stretching.",
+        {{"size", "Vector2(180.0, 120.0)"}, {"texture_asset", ""}, {"inset", "0"}});
     add("MRColor", "Color Rect", "Basic Controls", "A solid-color rectangular control.");
+    add("MRColorPicker", "Color Picker", "Basic Controls", "A color picker panel (SV area, channel sliders, HEX input, presets).",
+        {{"size", "Vector2(600.0, 304.0)"}});
 
     add("MRCheckBox", "Check Box", "Input Controls", "A selectable check box control.");
     add("MRCheckButton", "Check Button", "Input Controls", "A compact selectable check button.");
@@ -58,6 +65,7 @@ NodeTypeCatalog::NodeTypeCatalog() {
     add("MRTextEdit", "Text Edit", "Input Controls", "A multi-line text editor.");
     add("MRSpinBox", "Spin Box", "Input Controls", "A numeric input with increment and decrement controls.");
     add("MRSlider", "Slider", "Input Controls", "A draggable value slider.");
+    add("MRSegmentedButton", "Segmented Button", "Input Controls", "A segmented one-of-N selection control.");
     add("MRMenuButton", "Menu Button", "Input Controls", "A button that opens a popup menu.");
     add("MROptionButton", "Option Button", "Input Controls", "A button used to choose one option.");
     add("MRTextureButton", "Texture Button", "Input Controls", "A button whose states are represented by textures.");
@@ -71,6 +79,7 @@ NodeTypeCatalog::NodeTypeCatalog() {
     add("CenterContainer", "Center Container", "Layout", "Centers its children inside the available area.");
     add("HBoxContainer", "HBox Container", "Layout", "Places children from left to right.");
     add("VBoxContainer", "VBox Container", "Layout", "Places children from top to bottom.");
+    add("GridContainer", "Grid Container", "Layout", "Arranges children in equal-sized grid cells.", {{"columns", "2"}, {"spacing", "8"}});
     add("MarginContainer", "Margin Container", "Layout", "Adds margins around a child.");
     add("MRScrollContainer", "Scroll Container", "Layout", "Provides a scrollable content area.");
     add("MRSplitContainer", "Split Container", "Layout", "Divides an area into two resizable panes.");

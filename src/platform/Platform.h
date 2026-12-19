@@ -6,6 +6,7 @@
 #define PLATFORM_H
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "morrow/scene3d/FrameState.h"
 #include "InputEventsManager.h"
@@ -16,8 +17,8 @@ namespace morrow {
 struct WindowInfo;
 using WindowInfoSharedPtr = std::shared_ptr<WindowInfo>;
 
-class Window;
-using WindowSharedPtr = std::shared_ptr<Window>;
+class PlatformWindow;
+using PlatformWindowSharedPtr = std::shared_ptr<PlatformWindow>;
 
 class Platform : public std::enable_shared_from_this<Platform> {
 public:
@@ -57,11 +58,43 @@ public:
     /// swap buffers / present
     virtual void endFrame() = 0;
 
+    /// 关停协议阶段 2（docs/design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md §3.3）：
+    /// 释放窗口与平台持有的 GPU 资源所有者（窗口 BatchManager / Scene2D、
+    /// PresentStage 的 RT/VBO 等），删除命令入队时渲染设备仍存活；由 ~Engine
+    /// 在阶段 3 sync 之前调用。幂等，与 terminate() 分离——terminate 在阶段 5
+    /// （设备拆除后）才拆原生窗口与图形上下文。
+    virtual void releaseGpuResources() {
+    }
+
+    /// 关停协议阶段 5：拆除原生窗口与图形上下文（渲染设备已拆除后调用）。
     virtual void terminate() = 0;
 
     virtual InputEventsManagerSharedPtr getInputManager() = 0;
 
-    [[nodiscard]] WindowSharedPtr getWindow() const;
+    /// 多屏镜像：渲染前绑定离屏内容 RT（Mirror 模式下由 Engine 在 UI 管线
+    /// 前后调用）；基类空实现。
+    virtual void beginContentPass(FrameStateSharedPtr frameState) {
+    }
+
+    /// 多屏镜像：解绑内容 RT（内含 MSAA resolve）
+    virtual void endContentPass(FrameStateSharedPtr frameState) {
+    }
+
+    /// 镜像模式是否激活（Mirror 且配置了多块屏）；激活时 endFrame 由
+    /// PresentStage 负责各屏贴图 + present
+    [[nodiscard]] virtual bool isMirrorActive() const { return false; }
+
+    [[nodiscard]] PlatformWindowSharedPtr getWindow() const;
+
+    /// 全部窗口（第一个即 getWindow()）。Mirror 模式下仅第一个窗口承载 UI
+    /// 管线；Independent 模式下每个窗口各自渲染各自的 Scene2D 子树
+    [[nodiscard]] const std::vector<PlatformWindowSharedPtr>& getWindows() const;
+
+    /// 由平台子类在创建窗口后调用；m_window 恒指向第一个窗口
+    void setWindows(std::vector<PlatformWindowSharedPtr> windows);
+
+    /// 单窗口平台（如 WGL/GLFW）使用：等价于 setWindows({window})
+    void setWindow(PlatformWindowSharedPtr window);
 
     [[nodiscard]] bool shouldClose() const;
 
@@ -82,12 +115,16 @@ protected:
 
     void ensureRenderCapabilitiesInitialized();
 
-    WindowSharedPtr m_window;
+    PlatformWindowSharedPtr m_window;
+    /// 全部窗口，m_window 恒等于 m_windows 的第一个；单窗口场景只有一个元素
+    std::vector<PlatformWindowSharedPtr> m_windows;
     int32_t m_requestedSamples = 1;
     bool m_isSSBOSupport = false;
     /// SSBO 能力预设（RenderDeviceOptions::ssboSupportPreset），见 ensureRenderCapabilitiesInitialized。
     int32_t m_ssboSupportPreset = -1;
-    std::unordered_map<int32_t, std::weak_ptr<Widget>> m_pointerCaptureTargets;
+    /// 按压捕获表。key = (windowIndex << 32) | touchID：多屏下两块屏的
+    /// 触摸各自从 id=0 开始编号，裸 touchID 会跨屏冲突
+    std::unordered_map<int64_t, std::weak_ptr<Widget>> m_pointerCaptureTargets;
     std::weak_ptr<Widget> m_hoverTarget;
     std::weak_ptr<Widget> m_keyboardFocusTarget;
 };

@@ -6,8 +6,10 @@
 #define MORROW_RENDERER_THREADBUFFERESDEVICE_H_
 
 #include <memory>
-#include <queue>
+#include <deque>
 #include <functional>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "CommandBuffer.h"
@@ -27,7 +29,7 @@ using PixelDataRecyclePool = RecyclePool<std::vector<uint8_t>>;
 
 class RenderDeviceProxy : public RenderDeviceProxyBase {
 public:
-    RenderDeviceProxy(PlatformSharedPtr platform, bool returnResImmediately, const RenderDeviceOptions& options = {});
+    RenderDeviceProxy(PlatformSharedPtr platform, const RenderDeviceOptions& options = {});
 
     ~RenderDeviceProxy() override;
 
@@ -49,6 +51,12 @@ public:
 
     bool checkSSBOSupport() override;
 
+    bool syncRenderThread() override;
+
+    /// 关停审计：统计后端注册表内仍存活的 GPU 对象，逐类型打印并返回总数。
+    /// 关停协议阶段 4（syncRenderThread 之后、渲染线程空闲时）调用。
+    uint32_t auditLiveGpuResources(const char* context) const;
+
     void bindPipelineState(const GraphicsPipelineState& state) override;
 
     //----------------------------------------------------------VBO------------------------------------------------
@@ -69,6 +77,12 @@ public:
 
     bool isTextureFormatSupported(PixelDataFormat textureFormat) override;
 
+    /// 启动期预热纹理格式支持缓存：把解码器会查询的格式一次性在渲染线程
+    /// 查询完，运行期 `isTextureFormatSupported()` 只读缓存，不再提交一个
+    /// 只含查询命令的“半帧”（避免帧中同步往返截断当前帧，评估文档 10-4）。
+    /// 单线程模式直接在本线程查询。幂等；可在渲染循环开始前调用。
+    void warmupTextureFormatCache();
+
     void updateTexture2D(HwTexture2D texture, const TextureData& data) override;
 
     void updateSubTexture2D(HwTexture2D texture, const TextureData& data, int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* sourceData) override;
@@ -80,7 +94,6 @@ public:
 
     void deletGPUProgram(HwGPUProgram program) override;
 
-    SSBOReflectedLayout reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) override;
 
     void setGPUProgramParamAsInt(HwGPUProgram program, const std::string& uniformName, int32_t value) override;
 
@@ -108,10 +121,14 @@ public:
 
     void bindUBO(HwGPUProgram program, HwUBO ubo, const std::string& blockName, uint32_t bindingPoint) override;
 
+    void deleteUBO(HwUBO ubo) override;
+
     //---------------------------------------------------SSBO---------------------------------------------------
     HwSSBO createSSBO() override;
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) override;
+
+    void deleteSSBO(HwSSBO ssbo) override;
 
     void* insertFence() override;
 
@@ -178,6 +195,10 @@ private:
 
     void submitCurrentBufferAndAdvance();
 
+    void assertEncodingThread() const;
+    CommandBuffer& commandBufferForEncoding();
+    void checkCommandBufferWatermark();
+
     void executeFrame(CommandBuffer& buf);
     void releaseUnsubmittedOESCallbacks();
 
@@ -191,12 +212,23 @@ private:
         } oesFrameRecycle;
     };
 
+    /// 把本帧回收列表移入一个待 fence 完成的 PendingFrame。优先复用
+    /// `m_freePendingFrames` 中原先的空容器，使 vector 容量跨帧存活，
+    /// 避免每帧 move 之后重新分配（评估 10-5）。
+    void enqueuePendingFrame(void* fence,
+                             std::vector<VBODataSharedPtr>& vbo,
+                             std::vector<std::shared_ptr<UBOData>>& ubo,
+                             std::vector<std::shared_ptr<SSBOData>>& ssbo,
+                             PendingFrame::OESFrameRecycle& oes);
+    void recyclePendingFrame(PendingFrame&& frame);
+
     std::unique_ptr<VBODataRecyclePool> m_vboRecyclePool;
     std::unique_ptr<UBODataRecyclePool> m_uboRecyclePool;
     std::unique_ptr<SSBODataRecyclePool> m_ssboRecyclePool;
     // 普通纹理像素缓冲池：executeFrame 结束后立即归还（无需等 fence）
     std::unique_ptr<PixelDataRecyclePool> m_pixelDataRecyclePool;
-    std::queue<PendingFrame> m_pendingFrames;
+    std::deque<PendingFrame> m_pendingFrames;
+    std::vector<PendingFrame> m_freePendingFrames;
 
     // Render-thread-local recyclable lists (populated during executeFrame)
     std::vector<VBODataSharedPtr> m_frameRecyclables;
@@ -212,9 +244,19 @@ private:
     std::vector<std::shared_ptr<SSBOData>> m_currentFrameSSBORecyclables;
     PendingFrame::OESFrameRecycle m_currentFrameOESRecycle;
 
+    // 纹理格式支持缓存（仅主线程）：启动期 warmupTextureFormatCache() 一次性
+    // 填满解码器会用到的格式，运行期只读；未命中时才保留兼容的懒查询路径
+    std::unordered_map<int32_t, bool> m_formatSupportCache;
+    bool m_formatSupportCacheWarmed = false;
+    uint8_t m_highWaterWarnMask = 0;   // bit0=75% 已告警，bit1=90% 已告警
+    uint32_t m_overflowFrames = 0;     // 连续溢出帧计数（限制 LOG_E 频率）
+
     // Ring buffer slots – one CommandBuffer per slot (pre-allocated, fixed size)
     CommandBuffer m_commandBuffers[kRingSize];
     uint32_t m_writeIdx = 0;  // main-thread write cursor (no sharing)
+#ifndef NDEBUG
+    std::thread::id m_encodeThreadId{};
+#endif
 
     // m_frameReadySem: main thread signals once per endFrame(); render thread
     //                  waits for it before draining a buffer.

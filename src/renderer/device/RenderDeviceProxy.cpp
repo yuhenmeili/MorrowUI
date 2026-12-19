@@ -23,6 +23,7 @@
 #include "RenderDeviceProxy.h"
 #include "GpuTypes.h"
 
+#include <cassert>
 #include <cstring>
 #include <future>
 
@@ -31,7 +32,7 @@
 #include "PixelFormat.h"
 #include "RenderDevice.h"
 #include "RenderDeviceProxyBase.h"
-#include "ShaderReflection.h"
+#include "ThreadName.h"
 
 namespace morrow {
 // ---------------------------------------------------------------------------
@@ -70,10 +71,14 @@ enum CommandType {
     Cmd_CreateUBO,
     Cmd_UpdateUBO,
     Cmd_BindUBO,
+    Cmd_DeleteUBO,
     Cmd_CreateSSBO,
     Cmd_UpdateSSBO,
+    Cmd_DeleteSSBO,
     Cmd_CheckSSBOSupport,
-    Cmd_ReflectSSBOBlock,
+    Cmd_QueryTextureFormatSupport,
+    Cmd_QueryAllTextureFormats,
+    Cmd_SyncRenderThread,
     Cmd_DebugDriver,
     Cmd_UpdateSubTexture2D,
     Cmd_EndFrame,
@@ -154,6 +159,14 @@ struct DeleteVBOPayload {
     HwVBO vbo{0};
 };
 
+struct DeleteUBOPayload {
+    HwUBO ubo{0};
+};
+
+struct DeleteSSBOPayload {
+    HwSSBO ssbo{0};
+};
+
 struct DrawVBOPayload {
     HwVBO vbo{0};
     int32_t instanceCount = 0;
@@ -208,10 +221,22 @@ struct CheckSSBOSupportPayload {
     std::promise<bool> result;
 };
 
-struct ReflectSSBOBlockPayload {
-    HwGPUProgram program{0};
-    std::string blockName;
-    std::promise<SSBOReflectedLayout> result;
+/// 多线程下纹理格式支持查询（4.4-3）：主线程无上下文，经命令到渲染线程
+/// 查询一次并缓存
+struct QueryTextureFormatSupportPayload {
+    std::promise<bool> result;
+    int32_t format = 0;
+};
+
+/// 启动期一次性预热所有解码器会查询的纹理格式（评估 10-4）：一次命令、
+/// 一次往返，避免运行期 `isTextureFormatSupported()` 在帧中截断当前帧。
+struct QueryAllTextureFormatsPayload {
+    std::promise<std::vector<uint8_t>> result;
+};
+
+/// 主线程要求渲染线程执行到此为止：promise 兑现即说明此前提交的命令全部执行完
+struct SyncRenderThreadPayload {
+    std::promise<void> result;
 };
 
 // --- Non-trivial (have std::string / std::vector / std::shared_ptr members) ---
@@ -295,7 +320,7 @@ struct SetGPUProgramParamMat4ArrayPayload {
 // ---------------------------------------------------------------------------
 // Helpers – shorthand so encoding sites are one-liners
 // ---------------------------------------------------------------------------
-#define CMD_BUF m_commandBuffers[m_writeIdx]
+#define CMD_BUF commandBufferForEncoding()
 
 // ---------------------------------------------------------------------------
 // Constructor / Destructor
@@ -306,29 +331,66 @@ namespace {
 size_t resolveCommandBufferCapacity(const RenderDeviceOptions& options) {
     return options.commandBufferCapacity ? options.commandBufferCapacity : CommandBuffer::kDefaultCapacity;
 }
+
+// 解码器实际会查询的格式。与 OpenglUtils::getFormat 支持的格式集合一致；
+// 不在该集合内的格式直接走兼容的懒查询路径（并告警），不扩大启动期日志。
+constexpr PixelDataFormat kPrewarmFormats[] = {
+    PixelDataFormat::ALPHA,
+    PixelDataFormat::R,
+    PixelDataFormat::RG,
+    PixelDataFormat::RGB,
+    PixelDataFormat::RGBA,
+    PixelDataFormat::COMPRESSED_RGB8_ETC2,
+    PixelDataFormat::COMPRESSED_RGBA8_ETC2_EAC,
+};
+constexpr int32_t kPrewarmFormatCount = static_cast<int32_t>(sizeof(kPrewarmFormats) / sizeof(kPrewarmFormats[0]));
 } // namespace
 
-RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, bool returnResImmediately, const RenderDeviceOptions& options)
-    : RenderDeviceProxyBase(std::move(platform), returnResImmediately, options),
+RenderDeviceProxy::RenderDeviceProxy(PlatformSharedPtr platform, const RenderDeviceOptions& options)
+    : RenderDeviceProxyBase(std::move(platform), options),
       m_commandBuffers{CommandBuffer(resolveCommandBufferCapacity(options)),
                        CommandBuffer(resolveCommandBufferCapacity(options)),
                        CommandBuffer(resolveCommandBufferCapacity(options))} {
+#ifndef NDEBUG
+    m_encodeThreadId = std::this_thread::get_id();
+#endif
     m_vboRecyclePool = std::make_unique<VBODataRecyclePool>(256);
     m_uboRecyclePool = std::make_unique<UBODataRecyclePool>(256);
     m_ssboRecyclePool = std::make_unique<SSBODataRecyclePool>(64);
     // 像素缓冲为大对象（全分辨率 RGBA 可达数 MB），只保留少量复用
     m_pixelDataRecyclePool = std::make_unique<PixelDataRecyclePool>(16);
 
-    // Prime the free-slots semaphore so the main thread can be (kRingSize-1)
-    // frames ahead without blocking.
-    for (uint32_t i = 0; i < kRingSize - 1; ++i)
+    // Prime the free-slots semaphore so the main thread can run ahead of the
+    // render thread without blocking. 默认 1 帧（maxFramesAhead）：环深对吞吐
+    // 没有贡献（渲染线程受垂直同步限制），只影响输入延迟与抖动平滑（4.5）。
+    // 预置 1 时写槽始终是渲染线程正在执行的槽的后一槽，时序安全不变。
+    uint32_t primedAhead = options.maxFramesAhead > 0 ? static_cast<uint32_t>(options.maxFramesAhead) : 1u;
+    primedAhead = std::min(primedAhead, kRingSize - 1);
+    LOG_I("frame depth: maxFramesAhead={} (ring slots={})", primedAhead, kRingSize);
+    for (uint32_t i = 0; i < primedAhead; ++i)
         m_freeSlotsSem.signal();
 }
 
 RenderDeviceProxy::~RenderDeviceProxy() {
     stopRenderThread();
+    // 固定容量缓冲的峰值诊断（不变量 13）：汇总各环形槽的高水位，
+    // 为容量配置（RenderDeviceOptions::commandBufferCapacity）提供实测依据
+    {
+        size_t peak = 0;
+        for (uint32_t i = 0; i < kRingSize; ++i)
+            peak = std::max(peak, m_commandBuffers[i].highWaterMark());
+        const size_t capacity = m_commandBuffers[0].capacity();
+        LOG_I("CommandBuffer high-water summary: capacity={}x{} slots, peak={} ({}%)",
+              capacity, kRingSize, peak, capacity ? (peak * 100 / capacity) : 0);
+    }
     tryRecycleAll();
     releaseUnsubmittedOESCallbacks();
+    // 单线程：主线程持有上下文，排空完成后在此解绑——EGLWindow::terminate
+    // 在设备拆除之后运行、已取不到设备，eglDestroySurface 必须在此之前
+    // 完成 surface 解绑（4.1 R2）。多线程由渲染线程退出路径解除（R1/R2）
+    if (!isThreaded()) {
+        m_realDevice->makeCurrent(nullptr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -450,9 +512,70 @@ void RenderDeviceProxy::useTexture2D(HwTexture2D texture, uint32_t index) {
 }
 
 bool RenderDeviceProxy::isTextureFormatSupported(PixelDataFormat textureFormat) {
-    if (!m_threaded)
-        return m_realDevice->isTextureFormatSupported(textureFormat);
-    return true;
+    // 缓存仅在主线程读写（loader 解码在主线程），与命令编码线程一致。
+    // 启动期 warmupTextureFormatCache() 已把解码器会用到的格式全部填好，
+    // 运行期此处只读缓存，不再为查询提交命令（避免帧中截断当前帧）。
+    const auto key = static_cast<int32_t>(textureFormat);
+    if (const auto it = m_formatSupportCache.find(key); it != m_formatSupportCache.end()) {
+        return it->second;
+    }
+    if (!m_threaded) {
+        const bool supported = m_realDevice->isTextureFormatSupported(textureFormat);
+        m_formatSupportCache.emplace(key, supported);
+        return supported;
+    }
+    // 多线程下主线程无上下文、不能直接 glGetIntegerv：缓存未命中时保留
+    // 旧懒查询路径兼容非常规格式，但会截断当前帧，因此启动期必须预热。
+    // 此前恒返回 true，与单线程真实查询结果可能不同（不变量 14）。
+    LOG_W("RenderDeviceProxy::isTextureFormatSupported: cache miss for format {}, "
+          "falling back to synchronous query; call warmupTextureFormatCache() at startup",
+          key);
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
+    auto* pl = CMD_BUF.pushNT<QueryTextureFormatSupportPayload>(Cmd_QueryTextureFormatSupport);
+    pl->format = key;
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::isTextureFormatSupported dropped: command buffer overflow");
+        return false;
+    }
+    auto result = pl->result.get_future();
+    submitCurrentBufferAndAdvance();
+    const bool supported = result.get();
+    m_formatSupportCache.emplace(key, supported);
+    LOG_I("texture format {} supported={} (queried on render thread)", key, supported ? 1 : 0);
+    return supported;
+}
+
+void RenderDeviceProxy::warmupTextureFormatCache() {
+    if (m_formatSupportCacheWarmed) {
+        return;
+    }
+    if (!m_threaded) {
+        for (const PixelDataFormat format : kPrewarmFormats) {
+            m_formatSupportCache[static_cast<int32_t>(format)] =
+                m_realDevice->isTextureFormatSupported(format);
+        }
+        m_formatSupportCacheWarmed = true;
+        return;
+    }
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
+    auto* pl = CMD_BUF.pushNT<QueryAllTextureFormatsPayload>(Cmd_QueryAllTextureFormats);
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::warmupTextureFormatCache dropped: command buffer overflow");
+        return;
+    }
+    auto result = pl->result.get_future();
+    submitCurrentBufferAndAdvance();
+    const std::vector<uint8_t> support = result.get();
+    if (support.size() != static_cast<size_t>(kPrewarmFormatCount)) {
+        LOG_E("RenderDeviceProxy::warmupTextureFormatCache: unexpected result size {} (expected {})",
+              support.size(), kPrewarmFormatCount);
+        return;
+    }
+    for (int32_t i = 0; i < kPrewarmFormatCount; ++i) {
+        m_formatSupportCache[static_cast<int32_t>(kPrewarmFormats[i])] = support[static_cast<size_t>(i)] != 0;
+    }
+    m_formatSupportCacheWarmed = true;
+    LOG_I("texture format support cache warmed: {} formats", kPrewarmFormatCount);
 }
 
 void RenderDeviceProxy::updateTexture2D(HwTexture2D texture, const TextureData& data) {
@@ -550,22 +673,40 @@ bool RenderDeviceProxy::checkSSBOSupport() {
     if (!m_threaded)
         return m_realDevice->checkSSBOSupport();
 
+    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），按不支持
+    // 返回（调用方回退标准绘制路径，安全侧）
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
     auto* pl = CMD_BUF.pushNT<CheckSSBOSupportPayload>(Cmd_CheckSSBOSupport);
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::checkSSBOSupport dropped: command buffer overflow");
+        return false;
+    }
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
     return result.get();
 }
 
-SSBOReflectedLayout RenderDeviceProxy::reflectSSBOBlock(HwGPUProgram program, const std::string& blockName) {
+bool RenderDeviceProxy::syncRenderThread() {
     if (!m_threaded)
-        return m_realDevice->reflectSSBOBlock(program, blockName);
+        return true;
 
-    auto* pl = CMD_BUF.pushNT<ReflectSSBOBlockPayload>(Cmd_ReflectSSBOBlock);
-    pl->program = program;
-    pl->blockName = blockName;
+    // 命令因容量不足被丢弃时无人兑现 promise：不能等（会挂死），按未同步返回
+    const size_t droppedBefore = CMD_BUF.droppedCommands();
+    auto* pl = CMD_BUF.pushNT<SyncRenderThreadPayload>(Cmd_SyncRenderThread);
+    if (CMD_BUF.droppedCommands() != droppedBefore) {
+        LOG_E("RenderDeviceProxy::syncRenderThread dropped: command buffer overflow");
+        return false;
+    }
     auto result = pl->result.get_future();
     submitCurrentBufferAndAdvance();
-    return result.get();
+    result.get();
+    return true;
+}
+
+uint32_t RenderDeviceProxy::auditLiveGpuResources(const char* context) const {
+    // 单线程：设备即本线程对象；多线程：调用方保证已 syncRenderThread()、
+    // 渲染线程空闲（关停协议阶段 4 的前置条件），直读注册表安全。
+    return m_realDevice->auditLiveGpuResources(context);
 }
 
 // ---------------------------------------------------------------------------
@@ -781,6 +922,15 @@ void RenderDeviceProxy::bindUBO(HwGPUProgram program, HwUBO ubo, const std::stri
     pl->bindingPoint = bindingPoint;
 }
 
+void RenderDeviceProxy::deleteUBO(HwUBO ubo) {
+    if (!m_threaded) {
+        m_realDevice->deleteUBO(ubo);
+        return;
+    }
+    auto* pl = CMD_BUF.push<DeleteUBOPayload>(Cmd_DeleteUBO);
+    pl->ubo = ubo;
+}
+
 // ---------------------------------------------------------------------------
 // SSBO
 // ---------------------------------------------------------------------------
@@ -806,6 +956,15 @@ void RenderDeviceProxy::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboDa
     pl->ssbo = ssbo;
     pl->ssboData = std::move(ssboData);
     pl->bindingPoint = bindingPoint;
+}
+
+void RenderDeviceProxy::deleteSSBO(HwSSBO ssbo) {
+    if (!m_threaded) {
+        m_realDevice->deleteSSBO(ssbo);
+        return;
+    }
+    auto* pl = CMD_BUF.push<DeleteSSBOPayload>(Cmd_DeleteSSBO);
+    pl->ssbo = ssbo;
 }
 
 // ---------------------------------------------------------------------------
@@ -888,6 +1047,7 @@ void RenderDeviceProxy::clearDepth() {
 // ---------------------------------------------------------------------------
 
 void RenderDeviceProxy::submitCurrentBufferAndAdvance() {
+    assertEncodingThread();
     m_frameReadySem.signal();
     m_freeSlotsSem.waitForSignal();
 
@@ -896,21 +1056,93 @@ void RenderDeviceProxy::submitCurrentBufferAndAdvance() {
     m_writeIdx = nextIdx;
 }
 
+void RenderDeviceProxy::assertEncodingThread() const {
+#ifndef NDEBUG
+    assert(m_encodeThreadId == std::this_thread::get_id() &&
+           "RenderDeviceProxy command encoding must stay on the creating main thread");
+#endif
+}
+
+CommandBuffer& RenderDeviceProxy::commandBufferForEncoding() {
+    assertEncodingThread();
+    return m_commandBuffers[m_writeIdx];
+}
+
+void RenderDeviceProxy::checkCommandBufferWatermark() {
+    const size_t capacity = CMD_BUF.capacity();
+    if (capacity == 0) {
+        return;
+    }
+    const size_t peak = CMD_BUF.highWaterMark();
+    const size_t percent = peak * 100 / capacity;
+    if (percent >= 90 && (m_highWaterWarnMask & 0x2) == 0) {
+        m_highWaterWarnMask |= 0x3;  // 90% 已覆盖 75% 阈值
+        LOG_W("CommandBuffer high-water reached {}% ({}/{} bytes, capacity x{} slots); "
+              "consider increasing RenderDeviceOptions::commandBufferCapacity or trimming commands",
+              percent, peak, capacity, kRingSize);
+    } else if (percent >= 75 && (m_highWaterWarnMask & 0x1) == 0) {
+        m_highWaterWarnMask |= 0x1;
+        LOG_W("CommandBuffer high-water reached {}% ({}/{} bytes, capacity x{} slots)",
+              percent, peak, capacity, kRingSize);
+    }
+}
+
+void RenderDeviceProxy::enqueuePendingFrame(void* fence,
+                                            std::vector<VBODataSharedPtr>& vbo,
+                                            std::vector<std::shared_ptr<UBOData>>& ubo,
+                                            std::vector<std::shared_ptr<SSBOData>>& ssbo,
+                                            PendingFrame::OESFrameRecycle& oes) {
+    PendingFrame frame;
+    if (!m_freePendingFrames.empty()) {
+        frame = std::move(m_freePendingFrames.back());
+        m_freePendingFrames.pop_back();
+    }
+    frame.fence = fence;
+    // swap 而不是 move：成员 vector 拿到复用帧的容量并保持为空，下一帧
+    // 继续 push 时不再重新分配；PendingFrame 拿到本帧元素及其容量。
+    frame.vboRecyclables.swap(vbo);
+    frame.uboRecyclables.swap(ubo);
+    frame.ssboRecyclables.swap(ssbo);
+    frame.oesFrameRecycle.callbacks.swap(oes.callbacks);
+    m_pendingFrames.push_back(std::move(frame));
+}
+
+void RenderDeviceProxy::recyclePendingFrame(PendingFrame&& frame) {
+    frame.fence = nullptr;
+    frame.vboRecyclables.clear();
+    frame.uboRecyclables.clear();
+    frame.ssboRecyclables.clear();
+    frame.oesFrameRecycle.callbacks.clear();
+    m_freePendingFrames.push_back(std::move(frame));
+}
+
 void RenderDeviceProxy::endFrame() {
     if (!m_threaded) {
-        m_pendingFrames.push({m_realDevice->insertFence(), std::move(m_currentFrameRecyclables), std::move(m_currentFrameUBORecyclables), std::move(m_currentFrameSSBORecyclables),
-                              std::move(m_currentFrameOESRecycle)});
+        // SSBO 持久环形分段：帧末 fence 落账 + 帧序号推进（GL 线程 = 主线程）
+        m_realDevice->endSSBOFrame();
+        // 帧末自检：RT 绑定栈应为空（bind/unbind 成对），未配对则回卷默认帧缓冲
+        m_realDevice->rollbackUnbalancedRenderTarget();
+        enqueuePendingFrame(m_realDevice->insertFence(), m_currentFrameRecyclables,
+                            m_currentFrameUBORecyclables, m_currentFrameSSBORecyclables,
+                            m_currentFrameOESRecycle);
         tryRecycle();
         return;
     }
 
     // 容量不足时 Release 降级路径已丢弃超量命令（Debug 下 assert 已拦截）。
     // 帧以部分命令提交：缺失的多为尾部 draw/上传，不产生越界或悬垂访问。
+    checkCommandBufferWatermark();
     if (CMD_BUF.overflowed()) {
-        LOG_E("CommandBuffer overflow: {} command(s) dropped this frame "
-              "(slot capacity {} bytes); frame submitted partially - "
-              "increase EngineOptions.deviceOptions.commandBufferCapacity",
-              CMD_BUF.droppedCommands(), CMD_BUF.capacity());
+        ++m_overflowFrames;
+        // 首帧立即报，之后每 120 个连续溢出帧汇总一次，避免现场逐帧刷屏。
+        if (m_overflowFrames == 1 || (m_overflowFrames % 120u) == 0) {
+            LOG_E("CommandBuffer overflow: {} command(s) dropped this frame "
+                  "(slot capacity {} bytes, consecutive overflow frames {}); "
+                  "frame submitted partially - increase EngineOptions.deviceOptions.commandBufferCapacity",
+                  CMD_BUF.droppedCommands(), CMD_BUF.capacity(), m_overflowFrames);
+        }
+    } else {
+        m_overflowFrames = 0;
     }
 
     // Write the end-of-frame sentinel.
@@ -922,18 +1154,20 @@ void RenderDeviceProxy::tryRecycle() {
     while (!m_pendingFrames.empty()) {
         PendingFrame& frame = m_pendingFrames.front();
         if (m_realDevice->waitFence(frame.fence, 0)) {
-            if (m_vboRecyclePool && !frame.vboRecyclables.empty())
-                m_vboRecyclePool->release(std::move(frame.vboRecyclables));
-            if (m_uboRecyclePool && !frame.uboRecyclables.empty())
-                m_uboRecyclePool->release(std::move(frame.uboRecyclables));
-            if (m_ssboRecyclePool && !frame.ssboRecyclables.empty())
-                m_ssboRecyclePool->release(std::move(frame.ssboRecyclables));
-            for (auto& callback : frame.oesFrameRecycle.callbacks) {
+            PendingFrame finished = std::move(frame);
+            m_pendingFrames.pop_front();
+            if (m_vboRecyclePool && !finished.vboRecyclables.empty())
+                m_vboRecyclePool->release(std::move(finished.vboRecyclables));
+            if (m_uboRecyclePool && !finished.uboRecyclables.empty())
+                m_uboRecyclePool->release(std::move(finished.uboRecyclables));
+            if (m_ssboRecyclePool && !finished.ssboRecyclables.empty())
+                m_ssboRecyclePool->release(std::move(finished.ssboRecyclables));
+            for (auto& callback : finished.oesFrameRecycle.callbacks) {
                 if (callback)
                     callback();
             }
-            m_realDevice->deleteFence(frame.fence);
-            m_pendingFrames.pop();
+            m_realDevice->deleteFence(finished.fence);
+            recyclePendingFrame(std::move(finished));
         } else {
             break;
         }
@@ -942,23 +1176,24 @@ void RenderDeviceProxy::tryRecycle() {
 
 void RenderDeviceProxy::tryRecycleAll() {
     while (!m_pendingFrames.empty()) {
-        PendingFrame& frame = m_pendingFrames.front();
-        if (frame.fence)
-            m_realDevice->waitFence(frame.fence, UINT64_MAX);
+        PendingFrame finished = std::move(m_pendingFrames.front());
+        m_pendingFrames.pop_front();
+        if (finished.fence)
+            m_realDevice->waitFence(finished.fence, UINT64_MAX);
 
-        if (m_vboRecyclePool && !frame.vboRecyclables.empty())
-            m_vboRecyclePool->release(std::move(frame.vboRecyclables));
-        if (m_uboRecyclePool && !frame.uboRecyclables.empty())
-            m_uboRecyclePool->release(std::move(frame.uboRecyclables));
-        if (m_ssboRecyclePool && !frame.ssboRecyclables.empty())
-            m_ssboRecyclePool->release(std::move(frame.ssboRecyclables));
-        for (auto& callback : frame.oesFrameRecycle.callbacks) {
+        if (m_vboRecyclePool && !finished.vboRecyclables.empty())
+            m_vboRecyclePool->release(std::move(finished.vboRecyclables));
+        if (m_uboRecyclePool && !finished.uboRecyclables.empty())
+            m_uboRecyclePool->release(std::move(finished.uboRecyclables));
+        if (m_ssboRecyclePool && !finished.ssboRecyclables.empty())
+            m_ssboRecyclePool->release(std::move(finished.ssboRecyclables));
+        for (auto& callback : finished.oesFrameRecycle.callbacks) {
             if (callback)
                 callback();
         }
-        if (frame.fence)
-            m_realDevice->deleteFence(frame.fence);
-        m_pendingFrames.pop();
+        if (finished.fence)
+            m_realDevice->deleteFence(finished.fence);
+        recyclePendingFrame(std::move(finished));
     }
 }
 
@@ -996,6 +1231,7 @@ void RenderDeviceProxy::releaseUnsubmittedOESCallbacks() {
 // ---------------------------------------------------------------------------
 
 void RenderDeviceProxy::runCommand() {
+    SetCurrentThreadName("morrow-render");
     LOG_I("start multithreaded render (ring-buffer, kRingSize={})", kRingSize);
 
     uint32_t readIdx = 0;
@@ -1007,6 +1243,12 @@ void RenderDeviceProxy::runCommand() {
 
         executeFrame(m_commandBuffers[readIdx]);
 
+        // SSBO 持久环形分段：帧末对本帧写入的 section 插入 fence 并推进帧序号
+        // （此时该帧全部命令已提交，fence 覆盖其所有 GPU 读取）
+        m_realDevice->endSSBOFrame();
+        // 帧末自检：RT 绑定栈应为空（bind/unbind 成对），未配对则回卷默认帧缓冲
+        m_realDevice->rollbackUnbalancedRenderTarget();
+
         // 像素缓冲立即归还：glTexImage2D/glTexSubImage2D 均为同步调用，
         // 驱动已完成数据拷贝，无需等待 GPU Fence，比 VBO 回收更快。
         if (m_pixelDataRecyclePool && !m_framePixelRecyclables.empty())
@@ -1014,14 +1256,23 @@ void RenderDeviceProxy::runCommand() {
         m_framePixelRecyclables.clear();
 
         // Insert fence and book-keep recyclables collected during executeFrame.
-        m_pendingFrames.push(
-            {m_realDevice->insertFence(), std::move(m_frameRecyclables), std::move(m_frameUBORecyclables), std::move(m_frameSSBORecyclables), std::move(m_frameOESRecycle)});
+        enqueuePendingFrame(m_realDevice->insertFence(), m_frameRecyclables,
+                            m_frameUBORecyclables, m_frameSSBORecyclables,
+                            m_frameOESRecycle);
         tryRecycle();
 
         // Advance read cursor and release a ring slot to the main thread.
         readIdx = (readIdx + 1) % kRingSize;
         m_freeSlotsSem.signal();
     }
+
+    // 退出前（上下文仍 current 于本线程）：先排空待回收帧（fence 等待与
+    // 删除都是 GL 调用，无上下文时依赖驱动容忍——R1），再解除当前上下文
+    //（此后 EGLWindow::terminate 的 eglDestroySurface 在无 current surface
+    // 的状态下执行——R2）。~RenderDeviceProxy 的 tryRecycleAll 此后在空
+    // 队列上运行，不再有无上下文的 GL 调用
+    tryRecycleAll();
+    m_realDevice->makeCurrent(nullptr);
 }
 
 void RenderDeviceProxy::signalThreadToExit() {
@@ -1161,6 +1412,18 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                     m_realDevice->deleteVBO(pl->vbo);
                 break;
             }
+            case Cmd_DeleteUBO: {
+                auto* pl = static_cast<DeleteUBOPayload*>(p);
+                if (pl->ubo.isValid())
+                    m_realDevice->deleteUBO(pl->ubo);
+                break;
+            }
+            case Cmd_DeleteSSBO: {
+                auto* pl = static_cast<DeleteSSBOPayload*>(p);
+                if (pl->ssbo.isValid())
+                    m_realDevice->deleteSSBO(pl->ssbo);
+                break;
+            }
             case Cmd_DrawVBO: {
                 auto* pl = static_cast<DrawVBOPayload*>(p);
                 if (pl->vbo.isValid())
@@ -1260,15 +1523,30 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                 pl->result.set_value(m_realDevice->checkSSBOSupport());
                 break;
             }
+            case Cmd_QueryTextureFormatSupport: {
+                auto* pl = static_cast<QueryTextureFormatSupportPayload*>(p);
+                pl->result.set_value(m_realDevice->isTextureFormatSupported(static_cast<PixelDataFormat>(pl->format)));
+                break;
+            }
+            case Cmd_QueryAllTextureFormats: {
+                auto* pl = static_cast<QueryAllTextureFormatsPayload*>(p);
+                std::vector<uint8_t> support(static_cast<size_t>(kPrewarmFormatCount), 0);
+                for (int32_t i = 0; i < kPrewarmFormatCount; ++i) {
+                    support[static_cast<size_t>(i)] =
+                        m_realDevice->isTextureFormatSupported(kPrewarmFormats[i]) ? 1u : 0u;
+                }
+                pl->result.set_value(std::move(support));
+                break;
+            }
+            case Cmd_SyncRenderThread: {
+                auto* pl = static_cast<SyncRenderThreadPayload*>(p);
+                pl->result.set_value();
+                break;
+            }
             case Cmd_SetScissorRect: {
                 auto* pl = static_cast<SetScissorRectPayload*>(p);
                 m_realDevice->setScissorRect(
                     pl->enabled != 0, pl->x, pl->y, pl->width, pl->height);
-                break;
-            }
-            case Cmd_ReflectSSBOBlock: {
-                auto* pl = static_cast<ReflectSSBOBlockPayload*>(p);
-                pl->result.set_value(m_realDevice->reflectSSBOBlock(pl->program, pl->blockName));
                 break;
             }
             case Cmd_DebugDriver:

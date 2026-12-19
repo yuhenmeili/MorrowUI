@@ -8,6 +8,7 @@
 #include <string>
 
 #include "morrow/elements/MRLabel.h"
+#include "morrow/elements/MRImage.h"
 #include "morrow/Texture.h"
 #include "morrow/base/BaseButton.h"
 
@@ -60,6 +61,20 @@ public:
     /// 设置按钮圆角半径。
     void setCornerRadius(float radius);
 
+    /// 九宫格背景：设置四条边框宽度（源图像素）。全 0 关闭，回到整图拉伸。
+    /// 需先 setBackgroundImage；底色（含悬停 / 按下 / 禁用状态色）作为染色
+    /// 作用于九宫格结果。九宫格激活时背景网格不再按 borderWidth 内缩。
+    void setPatchMargins(float left, float top, float right, float bottom);
+
+    /// 九宫格背景：设置横 / 纵轴缩放模式。
+    void setPatchAxisMode(NinePatchAxisMode horizontal, NinePatchAxisMode vertical);
+
+    /// 九宫格背景：是否绘制中心区（默认绘制）。
+    void setPatchDrawCenter(bool drawCenter);
+
+    /// 九宫格背景：四角不变形所需的按钮最小尺寸。
+    Vector2 getPatchMinimumSize() const;
+
     // 文本布局相关方法 (代理到MRLabel)
     /// 设置按钮文字的水平和垂直对齐方式。
     void setTextAlign(HorizontalAlignment horizontal, VerticalAlignment vertical);
@@ -97,6 +112,11 @@ private:
 
     void applyCurrentColors();
 
+    bool patchRequested() const;
+
+    /// 脏标记置位时重算源尺寸并按结果切换 image_nine_patch / button 路径。
+    void recalcPatch();
+
 protected:
     std::shared_ptr<MRLabel> m_label;
 
@@ -131,6 +151,17 @@ protected:
     // 脏标记
     bool m_isBackgroundDirty = true;
     bool m_isBorderDirty = true;
+
+    // ── 九宫格背景参数 ──
+    Vector4 m_patchMargins;
+    NinePatchAxisMode m_patchAxisH = NinePatchAxisMode::STRETCH;
+    NinePatchAxisMode m_patchAxisV = NinePatchAxisMode::STRETCH;
+    bool m_patchDrawCenter = true;
+    bool m_patchDirty = false;
+    bool m_patchMaterialActive = false;  ///< 当前是否处于九宫格路径（决定背景网格是否内缩）
+    bool m_patchMissingLogged = false;
+    float m_patchSourceWidth = 0.0f;
+    float m_patchSourceHeight = 0.0f;
 };
 }  // namespace morrow
 #endif  // MORROW_GUI_MRTEXTBUTTON_H

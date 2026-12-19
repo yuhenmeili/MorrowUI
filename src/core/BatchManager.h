@@ -72,7 +72,15 @@ private:
 
     void applyClipRect(const std::shared_ptr<FrameState>& frameState, const ClipRect& clipRect);
 
-    /// 绘制单个批次（renderBatches 各分段共用的循环体）
+    /// 绘制单个批次到屏幕：批次裁剪 → GL scissor 后分发绘制
+    void renderBatch(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix);
+
+    /// 背景模糊判脏帧：把批次画进 backdrop RT。只画与各刷新区域相交的部分——
+    /// 整批在区域之外的跳过，横跨多个区域的按区域各画一次
+    ///（scissor = 批次裁剪 ∩ 区域）。屏幕上的背景另走直绘，见 renderBatches。
+    void renderBatchToBackdrop(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix);
+
+    // 按批次类型（SSBO/标准）分发并绘制，不含裁剪设置
     void drawBatch(const std::shared_ptr<FrameState>& frameState, RenderBatch& batch, Matrix4& projectionMatrix);
 
     // ---- 数据成员 ----

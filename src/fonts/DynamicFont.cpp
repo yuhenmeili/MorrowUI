@@ -6,21 +6,28 @@
 #include <cstring>
 
 #include "FontUtils.h"
+#include "GlyphWorker.h"
+#include "morrow/FontStatistics.h"
 #include "morrow/utils/Log.h"
 
 namespace morrow {
+namespace {
+// 进程内字体 id：结果按 id 路由，不复用（DynamicFont 析构后迟到的结果按
+// id 查不到字体而丢弃）。
+std::atomic<uint32_t> g_nextFontId{1};
+} // namespace
+
 DynamicFont::DynamicFont(int32_t initialAtlasSize) {
-    const int32_t atlasSize = initialAtlasSize > 0 ? initialAtlasSize : kDefaultAtlasSize;
-    m_atlasWidth = atlasSize;
-    m_atlasHeight = atlasSize;
-    CreateTextureAtlas(m_atlasWidth, m_atlasHeight);
+    // 图集改为固定分页后 initialAtlasSize 不再生效（页尺寸 = FONT_PAGE_SIZE）。
+    // 参数保留以兼容既有调用点；页在首个字形到来时才创建。
+    (void)initialAtlasSize;
+    m_fontId = g_nextFontId.fetch_add(1, std::memory_order_relaxed);
 }
 
 DynamicFont::~DynamicFont() {
 }
 
 bool DynamicFont::LoadFromFile(const std::string& filename, SdfMethod method) {
-    m_debugObject.setName(filename);
     FILE* file = fopen(filename.c_str(), "rb");
     if (!file) {
         LOG_E("fail to load font {}", filename);
@@ -30,8 +37,8 @@ bool DynamicFont::LoadFromFile(const std::string& filename, SdfMethod method) {
     size_t size = ftell(file);
     fseek(file, 0, SEEK_SET);
 
-    m_fontData.resize(size);
-    fread(m_fontData.data(), 1, size, file);
+    m_fontData->resize(size);
+    fread(m_fontData->data(), 1, size, file);
     fclose(file);
 
     m_sdfMethod = method;
@@ -39,7 +46,7 @@ bool DynamicFont::LoadFromFile(const std::string& filename, SdfMethod method) {
 }
 
 bool DynamicFont::LoadFromMemory(const unsigned char* data, size_t size, SdfMethod method) {
-    m_fontData.assign(data, data + size);
+    m_fontData->assign(data, data + size);
     m_sdfMethod = method;
     return InitializeFont();
 }
@@ -48,7 +55,7 @@ bool DynamicFont::AdoptFontData(std::vector<unsigned char>&& data, SdfMethod met
     if (data.empty()) {
         return false;
     }
-    m_fontData = std::move(data);
+    m_fontData = std::make_shared<std::vector<unsigned char>>(std::move(data));
     m_sdfMethod = method;
     return InitializeFont();
 }
@@ -72,10 +79,16 @@ DynamicFont::GlyphCache& DynamicFont::GetGlyphCache() {
 FontGlyph DynamicFont::GetGlyph(int32_t codepoint, float fontSize) {
     auto& cache = GetGlyphCache();
     auto it = cache.glyphs.find(codepoint);
-    if (it == cache.glyphs.end()) {
-        // 生成新的字形
-        GenerateGlyphToAtlas(codepoint, cache);
+    if (it != cache.glyphs.end()) {
+        ++m_glyphCacheHits;
+    } else {
+        // 请求新的字形：度量 + 装箱在主线程完成，光栅化交给工线程（或同步内联）
+        ++m_glyphRequests;
+        RequestGlyph(codepoint, cache);
         it = cache.glyphs.find(codepoint);
+        if (it != cache.glyphs.end() && it->second.state == GlyphState::Pending && !m_asyncGeneration) {
+            GeneratePendingInline();
+        }
     }
     // 缓存保存参考字号的字形；返回按目标字号缩放的副本（纹理坐标不缩放）
     FontGlyph result = it != cache.glyphs.end() ? it->second : FontGlyph{codepoint};
@@ -98,26 +111,6 @@ FontMetrics DynamicFont::GetMetrics(float fontSize) {
     return metrics;
 }
 
-std::shared_ptr<FontTexture> DynamicFont::GetTextureAtlas() const {
-    return m_textureAtlas;
-}
-
-uint64_t DynamicFont::GetTextureAtlasVersion() const {
-    return m_textureAtlasVersion;
-}
-
-float DynamicFont::CalculateTextWidth(const std::wstring& text, float fontSize) {
-    float width = 0.0f;
-    for (wchar_t c : text) {
-        const FontGlyph glyph = GetGlyph(static_cast<int32_t>(c), fontSize);
-        if (glyph.generated) {
-            width += glyph.advance + m_charSpacing;
-        }
-    }
-    FlushPendingUploads();
-    return width;
-}
-
 void DynamicFont::SetAntialiasingQuality(int32_t quality) {
     m_aaQuality = quality;
 }
@@ -134,7 +127,7 @@ void DynamicFont::SetLineSpacing(float spacing) {
 }
 
 bool DynamicFont::InitializeFont() {
-    if (!stbtt_InitFont(&m_fontInfo, m_fontData.data(), 0)) {
+    if (!stbtt_InitFont(&m_fontInfo, m_fontData->data(), 0)) {
         LOG_E("stbtt_InitFont fail");
         return false;
     }
@@ -151,169 +144,227 @@ void DynamicFont::InitializeMetrics(GlyphCache& cache) {
     cache.metrics.lineHeight = (ascent - descent + lineGap) * cache.scale;
 }
 
-bool DynamicFont::GenerateGlyphToAtlas(int32_t codepoint, GlyphCache& cache) {
+bool DynamicFont::RequestGlyph(int32_t codepoint, GlyphCache& cache) {
     FontGlyph glyph;
     glyph.codepoint = codepoint;
-    int glyphIndex = stbtt_FindGlyphIndex(&m_fontInfo, codepoint);
-    // 获取字形度量
-    int advance, lsb, x0, y0, x1, y1;
+    const int glyphIndex = stbtt_FindGlyphIndex(&m_fontInfo, codepoint);
+    // 获取字形度量（主线程，约 2µs/字）
+    int advance = 0, lsb = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     stbtt_GetGlyphHMetrics(&m_fontInfo, glyphIndex, &advance, &lsb);
     stbtt_GetGlyphBitmapBox(&m_fontInfo, glyphIndex, cache.scale, cache.scale, &x0, &y0, &x1, &y1);
     glyph.advance = advance * cache.scale;
     if (x1 - x0 <= 0 || y1 - y0 <= 0) {
-        // 空格等不可见字符
+        // 空格等不可见字符：无纹理内容，直接就绪。不装箱、不写几何与 UV，
+        // 记录里只留 advance，width = height = 0（FontGlyph 零默认值）——
+        // createTextMesh 据此不出 quad
         glyph.generated = true;
+        glyph.state = GlyphState::Ready;
         cache.glyphs[codepoint] = glyph;
         return true;
     }
-    // 光栅化为 SDF（有向距离场）：GlyphSdf 方式由 stbtt 对矢量轮廓逐像素求距，
-    // BitmapEdt 方式按"字形框 ± SDF_SPREAD"先光栅化 coverage 位图（MakeGlyphBitmap
-    // 路径对任意字体已验证正确），再做 EDT 距离变换编码。两者输出同一种编码
-    // （onedge=128、16 单位/px、内部为正），shader 常量共用。位图原点
-    // （xoff/yoff，y-down 相对基线）与 stb SDF 语义一致，placement 语义由
-    // bearingX/bearingY/width/height 承载（消费方不变）。
-    int sdfWidth = 0;
-    int sdfHeight = 0;
-    int sdfXoff = 0;
-    int sdfYoff = 0;
-    std::vector<unsigned char> bitmap;
-    if (m_sdfMethod == SdfMethod::GlyphSdf) {
-        unsigned char* sdf = stbtt_GetGlyphSDF(&m_fontInfo, cache.scale, glyphIndex, SDF_SPREAD, SDF_ONEDGE, SDF_PIXEL_DIST_SCALE, &sdfWidth, &sdfHeight, &sdfXoff, &sdfYoff);
-        if (!sdf) {
-            return false;
-        }
-        bitmap.assign(sdf, sdf + static_cast<size_t>(sdfWidth) * sdfHeight);
-        stbtt_FreeSDF(sdf, nullptr);
-        // stb 返回的 xoff/yoff = 字形框 - padding，内容绘制在单元的
-        // (SDF_SPREAD, SDF_SPREAD) 处：象限放在 (sdfXoff, sdfYoff) 时墨迹正好
-        // 落在字形框位置，bearing 语义与修复后的 BitmapEdt 路径一致。
-        // （历史版本曾在此处回退一个 padding 以对齐 BitmapEdt 的内容错位，
-        // 该错位已修复，补偿须同步移除，否则两路径相差 8px。）
-    } else {
-        sdfWidth = (x1 - x0) + SDF_SPREAD * 2;
-        sdfHeight = (y1 - y0) + SDF_SPREAD * 2;
-        sdfXoff = x0 - SDF_SPREAD;
-        sdfYoff = y0 - SDF_SPREAD;
-        // stbtt_MakeGlyphBitmapSubpixel 的位图原点 = floor(字形框 + shift)（内部
-        // 用 GetGlyphBitmapBoxSubpixel 抵消 shift），shift 只提供亚像素相位、不能
-        // 把内容平移进带 spread 的单元——若把 shift 当平移用，内容会落在单元
-        // (0,0)：字形上/左侧的负距离场被裁到单元边界，顶到字形框上/左缘的笔画
-        // （T 的横画等）重建时缺少外侧过渡，渲染成"两头细中间粗"的涂抹。
-        // 因此先按字形框尺寸光栅化（内容在框位图 (0,0)，经典语义），再拷入
-        // 单元的 (SDF_SPREAD, SDF_SPREAD) 处，保证四周 spread 完整。
-        const int boxWidth = x1 - x0;
-        const int boxHeight = y1 - y0;
-        std::vector<unsigned char> glyphCoverage(static_cast<size_t>(boxWidth) * boxHeight);
-        stbtt_MakeGlyphBitmap(&m_fontInfo, glyphCoverage.data(), boxWidth, boxHeight, boxWidth,
-                              cache.scale, cache.scale, glyphIndex);
-        std::vector<unsigned char> coverage(static_cast<size_t>(sdfWidth) * sdfHeight, 0);
-        for (int row = 0; row < boxHeight; ++row) {
-            memcpy(coverage.data() + (static_cast<size_t>(row + SDF_SPREAD) * sdfWidth + SDF_SPREAD),
-                   glyphCoverage.data() + static_cast<size_t>(row) * boxWidth, boxWidth);
-        }
-        FontUtils::encodeSdfFromCoverage(coverage.data(), sdfWidth, sdfHeight,
-                              SDF_ONEDGE, SDF_PIXEL_DIST_SCALE, bitmap);
-    }
+    // 单元尺寸 = 字形框 ± SDF_SPREAD；bearing 用字形框原点（含 spread 偏移），
+    // 光栅化语义与放置错位修复见 GlyphWorker::GenerateGlyphSdf 注释。
+    const int sdfWidth = (x1 - x0) + SDF_SPREAD * 2;
+    const int sdfHeight = (y1 - y0) + SDF_SPREAD * 2;
+    const int sdfXoff = x0 - SDF_SPREAD;
+    const int sdfYoff = y0 - SDF_SPREAD;
     glyph.bearingX = static_cast<float>(sdfXoff);
     glyph.bearingY = static_cast<float>(sdfYoff);
     glyph.width = static_cast<float>(sdfWidth);
     glyph.height = static_cast<float>(sdfHeight);
-    // 检查纹理图集是否有足够空间
-    if (m_currentX + glyph.width + ATLAS_PADDING > m_atlasWidth) {
-        m_currentX = ATLAS_PADDING;
-        m_currentY += m_currentRowHeight + ATLAS_PADDING;
-        m_currentRowHeight = 0;
-    }
-
-    if (m_currentY + glyph.height + ATLAS_PADDING > m_atlasHeight) {
-        if (!ExpandTextureAtlas()) {
-            return false;
+    // 装箱：从最新页往回扫描（回收刚发生时旧页可能仍有零散空间；TryPlace
+    // 失败不污染游标，扫描无副作用），放不下就新建页，页满则回收引用最少的页。
+    // 装箱只决定几何——新页 / 回收都不改变任何已有字形的 UV / 单元位置，
+    // 不触发任何 Mesh 重建；页在首个字形到来时才创建。
+    int32_t cellX = 0;
+    int32_t cellY = 0;
+    int32_t targetIndex = -1;
+    for (int32_t i = static_cast<int32_t>(m_pages.size()) - 1; i >= 0; --i) {
+        if (i == m_quarantinedPage) {
+            continue; // 本帧隔离：不可装箱
+        }
+        if (m_pages[i]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+            targetIndex = i;
+            break;
         }
     }
-    // 更新行高
-    m_currentRowHeight = std::max(m_currentRowHeight, static_cast<int32_t>(glyph.height));
-    // 延迟上传：加入待提交列表，由 FlushPendingUploads / EnsureStringGlyphs 整批提交
-    m_pendingUploads.push_back({ m_currentX, m_currentY, sdfWidth, sdfHeight, bitmap });
-    // 设置纹理坐标 (归一化)
-    glyph.texCoordX = static_cast<float>(m_currentX) / m_atlasWidth;
-    glyph.texCoordY = static_cast<float>(m_currentY) / m_atlasHeight;
-    glyph.texCoordWidth = static_cast<float>(sdfWidth) / m_atlasWidth;
-    glyph.texCoordHeight = static_cast<float>(sdfHeight) / m_atlasHeight;
+    if (targetIndex < 0) {
+        if (EnsureNewPage()) {
+            targetIndex = static_cast<int32_t>(m_pages.size()) - 1;
+            if (!m_pages[targetIndex]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+                // TryPlace 已挡掉超过页尺寸的单元，此处防御
+                LOG_E("glyph {} cell {}x{} does not fit a {}px atlas page",
+                      codepoint, sdfWidth, sdfHeight, FONT_PAGE_SIZE);
+                return false;
+            }
+        } else if (!RecyclePage()) {
+            return false; // 页满且无可回收页
+        } else {
+            // 回收后重扫：回收页可能处于隔离（仍被引用），其余页可能仍有空间
+            for (int32_t i = static_cast<int32_t>(m_pages.size()) - 1; i >= 0; --i) {
+                if (i == m_quarantinedPage) {
+                    continue;
+                }
+                if (m_pages[i]->TryPlace(sdfWidth, sdfHeight, cellX, cellY)) {
+                    targetIndex = i;
+                    break;
+                }
+            }
+            if (targetIndex < 0) {
+                // 隔离解除（下一帧帧首）后由下次布局重试；不落记录
+                return false;
+            }
+        }
+    }
+    // 几何与 UV 此刻就已确定，后续不会再变；纹素内容待工线程产出
+    glyph.page = targetIndex;
+    glyph.cellX = cellX;
+    glyph.cellY = cellY;
+    glyph.texCoordX = static_cast<float>(cellX) / FONT_PAGE_SIZE;
+    glyph.texCoordY = static_cast<float>(cellY) / FONT_PAGE_SIZE;
+    glyph.texCoordWidth = static_cast<float>(sdfWidth) / FONT_PAGE_SIZE;
+    glyph.texCoordHeight = static_cast<float>(sdfHeight) / FONT_PAGE_SIZE;
     glyph.generated = true;
+    glyph.state = GlyphState::Pending;
     cache.glyphs[codepoint] = glyph;
-    // 更新当前位置
-    m_currentX += glyph.width + ATLAS_PADDING;
+    m_pendingRequests.push_back({codepoint, glyphIndex, sdfWidth, sdfHeight, m_layoutEpoch});
+    m_pendingRequestPeak = std::max(m_pendingRequestPeak, static_cast<uint64_t>(m_pendingRequests.size()));
     return true;
 }
 
-bool DynamicFont::ExpandTextureAtlas() {
-    int32_t newWidth = m_atlasWidth * 2;
-    int32_t newHeight = m_atlasHeight * 2;
-    return CreateTextureAtlas(newWidth, newHeight);
-}
-
-bool DynamicFont::CreateTextureAtlas(int32_t width, int32_t height) {
-    // 不立即 Initialize()：GPU 纹理与整图部署延迟到首个字形 FlushToGPU，
-    // 避免启动期为空图集做 4MB/16MB 级全量上传（见 FontTexture::FlushToGPU）。
-    auto newAtlas = std::make_shared<FontTexture>(width, height);
-
-    // 扩容会替换纹理对象，同时改变归一化 UV 的分母。
-    // 新图集不能直接复用旧字形的 generated/UV 状态，因此需要
-    // 在新图集中完整重建已有字形。
-    m_textureAtlas = newAtlas;
-    m_atlasWidth = width;
-    m_atlasHeight = height;
-    // 从这里开始使用方必须重新绑定纹理并重建 Mesh。
-    ++m_textureAtlasVersion;
-
-    m_currentX = ATLAS_PADDING;
-    m_currentY = ATLAS_PADDING;
-    m_currentRowHeight = 0;
-
-    // 旧图集的待上传区域不能提交到新图集。
-    m_pendingUploads.clear();
-
-    // 图集扩容后重建全部字形（单一参考字号缓存）。
-    std::vector<int32_t> cachedCodepoints;
-    cachedCodepoints.reserve(m_glyphCache.glyphs.size());
-    for (auto& pair : m_glyphCache.glyphs) {
-        cachedCodepoints.push_back(pair.first);
-        pair.second.generated = false;
+void DynamicFont::GeneratePendingInline() {
+    // 同步模式（fontGlyphThreads = 0）：在调用线程生成，行为等价于
+    // "工线程产出 + 帧首套用"压缩到一步，用于调试 / 单核目标 / 截图自动化。
+    if (m_pendingRequests.empty()) {
+        return;
     }
-
-    for (const int32_t codepoint : cachedCodepoints) {
-        if (!GenerateGlyphToAtlas(codepoint, m_glyphCache)) {
-            LOG_E("failed to rebuild glyph {} after expanding font atlas to {}x{}",
-                  codepoint, width, height);
-            return false;
+    bool any = false;
+    for (const auto& request : m_pendingRequests) {
+        ++m_mainThreadGenerateCalls;
+        std::vector<unsigned char> bytes;
+        if (GenerateGlyphSdf(&m_fontInfo, m_glyphCache.scale, request.glyphIndex, request.cellW, request.cellH,
+                             m_sdfMethod == SdfMethod::GlyphSdf, SDF_SPREAD, SDF_ONEDGE, SDF_PIXEL_DIST_SCALE, bytes) &&
+            ApplyGlyphResult(request.codepoint, bytes.data(), request.cellW, request.cellH, request.layoutEpoch)) {
+            any = true;
+        } else {
+            MarkGlyphFailed(request.codepoint);
         }
     }
+    m_pendingRequests.clear();
+    if (any) {
+        NotifyGlyphsReady();
+    }
+}
 
+std::vector<DynamicFont::GlyphRequest> DynamicFont::CollectPendingRequests() {
+    std::vector<GlyphRequest> out;
+    out.swap(m_pendingRequests);
+    return out;
+}
+
+bool DynamicFont::ApplyGlyphResult(int32_t codepoint, const unsigned char* bytes, int32_t cellW, int32_t cellH, uint64_t layoutEpoch) {
+    const auto it = m_glyphCache.glyphs.find(codepoint);
+    if (it == m_glyphCache.glyphs.end()) {
+        return false; // 字体侧无此请求（正常不会发生）
+    }
+    FontGlyph& glyph = it->second;
+    if (glyph.state != GlyphState::Pending) {
+        return false; // 已 Ready / Failed：重复结果，丢弃
+    }
+    if (layoutEpoch != m_layoutEpoch) {
+        // 页已回收（布局代次过期）：结果丢弃，字形记录已随回收失效
+        return false;
+    }
+    if (!bytes || cellW <= 0 || cellH <= 0) {
+        return false;
+    }
+    if (glyph.page < 0 || glyph.page >= static_cast<int32_t>(m_pages.size())) {
+        return false;
+    }
+    // 写入页镜像并扩大脏矩形；GPU 上传惰性发生在页纹理被材质绑定时
+    //（FontPage::render），此处不触发任何 GL 调用。
+    m_pages[static_cast<size_t>(glyph.page)]->WriteCell(glyph.cellX, glyph.cellY, cellW, cellH, bytes);
+    glyph.state = GlyphState::Ready;
+    ++m_glyphReadyTotal;
     return true;
 }
 
-void DynamicFont::UploadBitmapToTexture(int32_t x, int32_t y, int32_t width, int32_t height, const unsigned char* bitmap) {
-    if (m_textureAtlas) {
-        m_textureAtlas->UpdateRegion(x, y, width, height, bitmap);
-        m_textureAtlas->FlushToGPU();
+void DynamicFont::MarkGlyphFailed(int32_t codepoint) {
+    const auto it = m_glyphCache.glyphs.find(codepoint);
+    if (it == m_glyphCache.glyphs.end() || it->second.state != GlyphState::Pending) {
+        return;
     }
+    it->second.state = GlyphState::Failed;
+    ++m_glyphFailedTotal;
+    // 只报一次错：state 已非 Pending，重复结果不再进入本分支
+    LOG_E("glyph generation failed for codepoint {} (treated as invisible)", codepoint);
 }
 
-void DynamicFont::FlushPendingUploads() {
-    if (!m_textureAtlas) return;
-    for (const auto& p : m_pendingUploads) {
-        if (!p.bitmap.empty()) {
-            m_textureAtlas->UpdateRegion(p.x, p.y, p.width, p.height, p.bitmap.data());
+bool DynamicFont::EnsureNewPage() {
+    if (static_cast<int32_t>(m_pages.size()) >= FONT_MAX_PAGES) {
+        return false; // 页满：调用方走 RecyclePage
+    }
+    m_pages.push_back(std::make_shared<FontPage>(FONT_PAGE_SIZE));
+    ++m_pagesCreated;
+    return true;
+}
+
+bool DynamicFont::RecyclePage() {
+    // 选页：存活 Label 引用数最小的页（并列取最早创建）；跳过仍隔离的页。
+    // 常显文字的 Mesh 建成后长期不重建，按"最近使用帧号"会把热页误判为冷页，
+    // 引用计数没有这个问题——没有存活 Label 引用的页优先回收，对画面无感。
+    int32_t victim = -1;
+    uint32_t victimRefs = 0;
+    for (int32_t i = 0; i < static_cast<int32_t>(m_pages.size()); ++i) {
+        if (i == m_quarantinedPage) {
+            continue;
+        }
+        const uint32_t mask = 1u << i;
+        uint32_t refs = 0;
+        for (const auto& entry : m_pageUsage) {
+            if (entry.second & mask) {
+                ++refs;
+            }
+        }
+        if (victim < 0 || refs < victimRefs) {
+            victim = i;
+            victimRefs = refs;
         }
     }
-    m_textureAtlas->FlushToGPU();
-    m_pendingUploads.clear();
+    if (victim < 0) {
+        LOG_E("font atlas pages exhausted ({} pages x {}px per font, all quarantined)", FONT_MAX_PAGES, FONT_PAGE_SIZE);
+        return false;
+    }
+    // 失效该页全部字形记录；Label 经布局代次感知并重新布局 / 重新请求这些字
+    for (auto it = m_glyphCache.glyphs.begin(); it != m_glyphCache.glyphs.end();) {
+        if (it->second.page == victim) {
+            it = m_glyphCache.glyphs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    m_pages[victim]->ResetPacking();
+    // 零引用页立即复用；仍被引用的页隔离到下一帧帧首（Mesh 还引用旧单元，
+    // 立即复用会显示一帧错误内容）
+    m_quarantinedPage = victimRefs > 0 ? victim : -1;
+    ++m_layoutEpoch;
+    ++m_pagesRecycled;
+    return true;
 }
 
-void DynamicFont::EnsureStringGlyphs(const std::wstring& text, float fontSize) {
-    for (wchar_t c : text) {
-        GetGlyph(static_cast<int32_t>(c), fontSize);
+void DynamicFont::AccumulateStatistics(FontStatistics& out) const {
+    out.glyphRequests += m_glyphRequests;
+    out.glyphCacheHits += m_glyphCacheHits;
+    out.glyphReadyTotal += m_glyphReadyTotal;
+    out.glyphFailedTotal += m_glyphFailedTotal;
+    out.mainThreadGenerateCalls += m_mainThreadGenerateCalls;
+    out.pageCount += static_cast<uint32_t>(m_pages.size());
+    out.pagesCreated += m_pagesCreated;
+    out.pagesRecycled += m_pagesRecycled;
+    out.pendingRequestPeak = std::max(out.pendingRequestPeak, m_pendingRequestPeak);
+    for (const auto& page : m_pages) {
+        out.uploadCount += page->GetUploadCount();
+        out.uploadBytes += page->GetUploadBytes();
     }
-    FlushPendingUploads();
 }
 } // morrow

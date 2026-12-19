@@ -2,7 +2,7 @@
 
 ## 1. 文档范围
 
-本文描述 MorrowUI 的目标定位、当前核心架构、运行时数据流、线程边界和资源所有权。后续优化方向、性能路线与决策标准见 `performance/` 目录。
+本文描述 MorrowUI 的目标定位、当前核心架构、运行时数据流、线程边界和资源所有权。后续优化方向、性能路线与决策标准见 `road_map/` 目录。
 
 本文只保留：
 
@@ -122,7 +122,7 @@ Application / Samples（公共集成）
   elements（MR* 控件 / 特效 / 媒体）/ layout
   Material(具名 shader) / Texture / atlas / effects(BackdropBlur)
   helpers(Tween, Scene3DAsyncLoader) / scene3d(IBLPrecompute)
-  相机 / 诊断(BatchStatistics, ObjectRegistry)
+  相机 / 诊断(BatchStatistics, SceneDumper)
         │  实现头全部 PRIVATE include，对标准集成不可达
         ▼
 UI
@@ -212,11 +212,12 @@ Application
 - Present 和退出。
 
 Engine 对外面位于 `include/morrow/Engine.h`：`EngineOptions`（窗口、线程模式、
-按需渲染、调试覆盖层、对象快照路径、渲染设备配置 `RenderDeviceOptions`，以及
-启动成本项——默认字体跳过/异步预读、字形图集初始尺寸、背景模糊启动档位）、
-`EngineEvents`（`onFrameBegin`/`onFrameEnd`/`onRawKeyboardInput`/
-`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、字体注册（`addFonts`）、
-背景模糊运行档位、调试覆盖层开关、`writeObjectSnapshot` 等运行时 API；
+按需渲染、目标帧率（缺省不限帧）、调试覆盖层、场景 dump 目录与信号开关、渲染设备配置
+`RenderDeviceOptions`，以及启动成本项——默认字体跳过/异步预读、字形图集
+初始尺寸、背景模糊启动档位）、`EngineEvents`（`onFrameBegin`/`onBeforePresent`/
+`onFrameEnd`/`onRawKeyboardInput`/`onFramebufferSizeChanged`）与清屏色、剪贴板、光标、
+字体注册（`addFonts`）、背景模糊运行档位与刷新统计、调试覆盖层开关、场景 dump
+（`writeSceneDump` / `requestSceneDump`）等运行时 API；
 实现成员以前向声明隐藏，Window/Platform 类型不出公共面（单窗口假设）。
 
 主帧循环为：
@@ -247,6 +248,9 @@ Platform::commitRenderPass
 Debug / Platform::endFrame / one-shot frame callbacks
     ↓
 EngineEvents::onFrameEnd
+    ↓
+FPSController::sleep（EngineOptions::targetFPS > 0 时把帧间隔补足到目标；
+缺省 0 = 不限帧，直接返回）
 ```
 
 `MainThreadDispatcher` 是 worker 到 Engine 主线程的一次性任务队列。任意线程可
@@ -420,24 +424,30 @@ Dirty 用于跳过不必要的布局、矩阵计算、几何更新和 GPU 数据
 `MRLineEdit`）+ `Engine::addFonts(FontInfo)`；字体加载与字形管理是引擎内部
 能力（FontManager 以 pimpl 隐藏实现），不进入公共 API。
 
-文本渲染基于运行时生成的 SDF 字形图集：
+文本渲染基于运行时生成的 SDF 字形图集（固定 1024² 分页，见
+docs/design/FONT_ATLAS_PAGING_ASYNC_PROPOSAL.md）：
 
 ```text
 addFonts 注册 ttf/otf
-    → stb_truetype 光栅化（参考字号 44px，每字形一次）
-    → 每字体一张 SDF 字形图集（BitmapEdt 距离变换，可选 stbtt_GetGlyphSDF）
-    → 脏区增量上传（FontTexture）
+    → stb_truetype 光栅化（参考字号 44px，每字形一次；工线程执行）
+    → 每字体一组 1024² R8 图集页（BitmapEdt 距离变换，可选 stbtt_GetGlyphSDF）
+    → 主线程只做度量与装箱；字形几何 / UV 请求时即确定（Pending → Ready）
+    → 页纹理被绑定时惰性子区域上传（每页每帧 ≤ 1 次，无新增零命令）
     → MRLabel 布局后按 FontSSBOLayout 逐字形实例提交
-      （font shader 及 shadow 变体）
+      （font shader 及 shadow 变体；顶点携带页号，跨页单 draw）
 ```
 
 约束与配套：
 
 - 目标字号在 shader 内按距离场缩放，任意字号不再重新光栅化；
-- 文本测量（宽高）由 FontManager 提供，与渲染同源，保证布局与绘制一致；
-- 图集扩容触发整图重建，`EngineOptions::fontAtlasInitialSize` 可预分配
-  （CJK 首屏文案多时建议 2048）避免首帧抖动；
-- `skipDefaultFont` / `asyncFontPreload` 控制默认字体（约 8.4MB）的启动成本。
+- 字形生成在工线程（`EngineOptions::fontGlyphThreads`，默认 2；0 = 同步
+  模式）；冷启动头几帧文字逐步补齐，可用 `FontManager::prewarmGlyphs`
+  预生成首屏文案；
+- 图集固定分页按需增页（不扩容、不重建已有字形）；8 页用满后按存活
+  Label 引用计数回收；`fontAtlasInitialSize` 已废弃不再生效；
+- `skipDefaultFont` / `asyncFontPreload` 控制默认字体（约 8.4MB）的启动成本；
+- 运行统计经 `Engine::getFontStatistics()` 只读暴露（请求/命中/就绪/失败、
+  页与回收、上传量），调试覆盖层（F3）同步显示。
 
 ### 6.6 动画与效果组件
 
@@ -549,9 +559,18 @@ A → B → A
 - 标准路径：按普通 Uniform、VBO 和纹理接口提交；
 - 安全回退路径：无法正确实例化的对象保持顺序逐项绘制。
 
-SSBO 路径按控件族维护实例布局（Button、Image、Font、ProgressBar、
+SSBO 路径按控件族维护实例布局（Button、ButtonNinePatch、Image、NinePatchImage、Font、ProgressBar、
 TextureButton、Bounce、DefaultColor、DefaultImage 等 layout），shader 名称
-决定实例数据布局与提交方式；新增可实例化控件时同步扩展对应 layout。
+决定实例数据布局与提交方式；新增可实例化控件时同步扩展对应 layout，字段
+归位判定见不变量 22（参数绑定护栏对未登记参数限流告警）。
+
+实例数据经 `glBufferStorage` 持久映射环形分段上传：每个 SSBO 常驻 3 个分段，
+逐帧 memcpy 进当前分段并 `glBindBufferRange` 绑定段偏移，取代逐帧
+`glBufferData` 重分配；每段持有独立 fence，写入前等待该段上一次写入完成
+（稳态 3 帧前已 signal，零阻塞），构成 GPU 帧隔离。帧末由
+`RenderDeviceProxy` 调 `GLRenderDevice::endSSBOFrame()` 对本帧已写分段插入
+fence。桌面 GL ≥ 4.4 与 QNX（ES 3.2 目标）均为核心 API，无回退路径；创建/
+重建、段等待与超时计数在设备析构时汇总输出（不变量 13/20）。
 
 所有路径必须产生一致的视觉结果。性能优化不能改变材质、变换、透明度和绘制顺序语义。
 
@@ -580,23 +599,31 @@ TextureButton、Bounce、DefaultColor、DefaultImage 等 layout），shader 名�
 - **半径分级量化**：≤12px → L0（轻）、≤40px → L1（中）、>40px → L2（重）；
   `setBlurLevel(0..2)` 用整数层级 + 小数双层混合支持半径动画——层级固定、
   链不变，只动画采样混合因子。
-- **分段渲染**：分段边界取本帧全部模糊面片的最小 `displayLayer`。渲染帧内依次完成：
+- **分段渲染**：分段边界取本帧全部模糊面片的最小 `displayLayer`。屏幕永远按
+  "无模糊路径"直绘，模糊是屏幕内容的按需缓存（设计与实施记录见
+  [design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md](design/BACKDROP_BLUR_VIDEO_DECOUPLING_PROPOSAL.md)）：
 
   ```text
-  （脏时）绘制边界以下批次 → 全分辨率 backdrop RT
-  （脏时）逐级降采样 + Kawase 迭代 → L0/L1/L2 模糊链
-  （每帧）backdrop RT 拷回默认帧缓冲
+  （判脏时）与刷新区域相交的边界以下批次 → ½ 分辨率 backdrop RT（按区域 scissor）
+  （判脏时）降采样 + Kawase 迭代 → L0/L1/L2 模糊链（算到本帧所需的最大层级）
+  （每帧）边界以下批次直绘屏幕
           → 按（层级， clipRect）分组合并绘制模糊面片（每层级 ≤1 次 draw）
           → 绘制边界以上普通批次
   ```
 
   模糊源只包含边界以下内容：模糊面板之间不会互相出现在对方的模糊背景里，
-  既有 painter's order 语义不变。
-- **脏签名缓存**：批次结构 + 聚合的 Transform/Material/Mesh 版本号构成签名；
-  静态背景下降采样与迭代整帧跳过，只有面片合成执行。
+  既有 painter's order 语义不变。边界以下的内容每帧照常直绘屏幕（玻璃之下的
+  视频流不会被模糊缓存冻结）。`MR3DSceneView` 的画面在 update 阶段直绘屏幕，
+  不进模糊源。
+- **脏签名缓存**：签名分两路。结构签名覆盖批次结构 / Transform / Material /
+  Mesh 版本，任何一项变化即重算；内容签名只收纹理内容修订号，且只计入落在
+  玻璃影响区内的项——玻璃之外的视频换帧不触发重算。判脏时也只渲染各面片按
+  层级外扩余量后归并出的刷新区域（上限 8 块），不画整屏。刷新统计经
+  `Engine::getBackdropBlurStats` 读取，`Engine::invalidateBackdropBlur` 强制
+  下一帧重算。
 - **档位与资源**：`EngineOptions::backdropBlur`（Off / Standard / LowCost）
   选择基准链（Standard：1/2、1/4、1/8；LowCost：1/4、1/8、1/16 分辨率），
-  运行时经 `Engine::setBackdropBlurQuality` / `setBackdropBlurEnabled` 切换
+  backdrop RT 固定 ½ 分辨率、只作链的模糊源。运行时经 `Engine::setBackdropBlurQuality` / `setBackdropBlurEnabled` 切换
   （懒重建）；RT 链按窗口尺寸懒分配，释放经渲染命令流执行（fence 安全）。
 
 ---
@@ -617,12 +644,19 @@ GPU 资源由对应的高层对象或专用管理器直接持有：
 | RenderTarget | OffscreenRenderTarget |
 
 对象通过 `RenderDevice` 接口创建、更新、绑定和删除 GPU 资源。接口以整数句柄
-（`Hw*`，`ResourceHandle.h`）为不透明身份，GL 后端在图形上下文线程用
-`ResourceRegistry` 维护句柄 → 本地对象映射。
+（`Hw*`，实现层的 `src/renderer/ResourceHandle.h`）为不透明身份，GL 后端在
+图形上下文线程用 `ResourceRegistry` 维护句柄 → 本地对象映射；句柄类型不进
+公共面（M1 门禁含 `Hw*` 禁用词），引擎内部转交点为 `MaterialInternal` /
+`TextureInternal`（评估文档 5.7）。
 
 资源生命周期保持显式：`ResourceRegistry` 只是后端内部的句柄映射表，不承担
 跨模块资源状态中心的职责，公共资源对象不暴露句柄语义，也不建立第二套资源
 身份和状态。
+
+RenderTarget 绑定是栈式作用域：`bindRenderTarget` 压入 {上一级 RT，绑定前
+viewport}，`unbindRenderTarget` 先做 MSAA resolve 再弹出并按层恢复（栈空
+等价回默认帧缓冲）；bind / unbind 须成对，代理在帧末自检栈空、未配对则
+回卷默认帧缓冲。离屏 RT 创建期间的完整性检查恢复栈顶而非固定回 FBO 0。
 
 ### 8.2 Texture
 
@@ -691,7 +725,7 @@ CPU 几何数据变化时，通过 revision 或 Dirty 状态触发 VBO 更新。
 - **OES 外部纹理**：`Texture::setOESTextureData` 注入 EGLImage，纹理标记为
   `ImageType::OES`；GL 端以 `GL_TEXTURE_EXTERNAL_OES` 绑定，图像生命周期由
   生产方（多媒体线程 / 共享缓冲）持有，引擎侧维护 fence 感知的图像映射
-  （见 `road_map/OES_TEXTURE_FENCE_DESIGN.md`）。`MRImage` 检测到 OES 纹理
+  （见 `design/OES_TEXTURE_FENCE_DESIGN.md`）。`MRImage` 检测到 OES 纹理
   时自动切换 `image_oes` shader。典型用途：QNX pmem 共享缓冲零拷贝直显
   （`global_tools::loadPmemData`，见 PMemoryDemo）。
 - **视频流组件**：`MRVideoStreamPlayer` 面向 CPU 帧源——应用以
@@ -775,10 +809,14 @@ CommandBuffer 使用环形 frame slot。主线程只有在写入速度超过渲�
 
 VBO、UBO、SSBO 和像素上传数据使用可复用缓冲或对象池。
 
+SSBO 的 GPU 侧存储是常驻持久映射环形分段（见 7.6），不参与逐帧分配与回收；
+CPU 侧 SSBOData staging 仍走回收池，按 Fence 完成后归还。
+
 回收时机按数据用途区分：
 
 - CPU 数据仅被同步 OpenGL 调用读取时，可在命令执行后回收；
 - 数据可能被 GPU 异步读取时，需要等待对应 Fence；
+- SSBO 环形分段由每段独立 Fence 隔离，复用前等待；
 - 资源删除命令必须在最后一次使用命令之后执行。
 
 ---
@@ -886,7 +924,7 @@ Window 是引擎内部对象（公共面无 Window 类型，默认单窗口）�
 窗口经 `EngineOptions::windowInfo`（公共 POD）配置；应用侧窗口能力（清屏色、
 帧尺寸、剪贴板、光标形状）经 Engine 公共 API；原生窗口句柄只进不出
 （不变量 17）。多窗口与嵌入式 Surface 留待需求出现时评估（见
-`performance/OPTIMIZATION_DIRECTIONS.md` 第 15 条）；届时每个
+`road_map/OPTIMIZATION_DIRECTIONS.md` 第 15 条）；届时每个
 Window 应保持独立的 Widget 根、BatchManager、viewport、RenderTarget 状态和
 输入目标范围。
 
@@ -967,7 +1005,7 @@ Present
 | TweenManager | 补间动画驱动（见 6.6） |
 | StaticAtlasManager | 应用注册的静态图集（见 8.2） |
 | RenderBatchPool / RecyclePool 族 | 批次对象与上传 payload 的有界复用 |
-| ObjectRegistry | 对象注册与快照（诊断，见 13.1） |
+| SceneDumper | 场景 dump：信号 / 公共 API 触发的 Widget 树 JSON 导出（诊断，见 13.1） |
 
 `GlobalObject` 提供渲染线程等全局访问入口。
 
@@ -981,12 +1019,25 @@ Present
   （items / batches / draws、SSBO 与标准路径批次、缓存命中、断批原因
   `[L/M/G/O]`、模糊面片与绘制统计），懒创建，经
   `MORROW_ENABLE_DEBUG_OVERLAY` 可整体编译移除。
-- **对象快照**：`ObjectRegistry` 记录运行时对象，`Engine::writeObjectSnapshot`
-  导出 JSON；支持命令文件触发（`EngineOptions::objectSnapshotCommandPath`），
-  经 `MORROW_ENABLE_OBJECT_DIAGNOSTICS` 编译门控。
+- **场景 dump（SceneDumper）**：触发后遍历各窗口 Scene2D Widget 树，把每个
+  Widget 的类型/名称/显隐（自身+继承）/displayLayer/变换（位置、大小、缩放、
+  旋转四元数+欧拉角）/世界位置/AABB/alpha/组件列表（类型+enabled）/控件详情
+  （文本、选中态、进度值等）写成 JSON，文件名带时间戳+帧号落盘。触发通道：
+  外部触发文件（`EngineOptions::sceneDumpTriggerEnabled` 默认开启的主循环轮询，
+  每帧检查 `<sceneDumpDirectory>/trigger` 与 `/trigger-<pid>`，`touch` 即
+  触发、命中即删除，延迟 ≤1 帧；选用文件而非 SIGUSR1 信号——信号处置是
+  进程级的，会覆盖宿主已有 handler 或被宿主反向覆盖，且 QNX 无 SA_RESTART，
+  多实例车机环境稳定性优先）、`Engine::requestSceneDump()`（线程安全，供应用自有 IPC）、
+  `Engine::writeSceneDump(dir)`（主线程直接执行，demo 按钮走此通道）。
+  输出目录经 `EngineOptions::sceneDumpDirectory` 配置，未配置时按平台取默认
+  （QNX: `/var/data/scene_dump`，桌面: 当前目录下 `scene_dump/`）；不设编译门控——关闭时
+  每帧只有一次 bool 判断，一次性遍历不建立常驻场景快照（不变量 2）。
 - **合批统计验收**：`BatchStatistics` 与断批原因枚举（DisplayLayer /
   MaterialState / Geometry / OrderBarrier）是合批回归的验收面；DebugDemo
   演示 `--report-json` / `--frames` / `--request-render` 无头验收。
+- **SSBO 参数绑定护栏**：合并 SSBO 批填充时检测材质中未被 layout 绑定表
+  消费的参数（该路径只消费绑定表字段与纹理，未登记参数静默丢弃，见不变量
+  22），按 (layout, 参数) 限流 LOG_W（`SSBOManager::validateBatchParamBindings`）。
 - 固定容量缓冲（CommandBuffer、RecyclePool）必须输出峰值与溢出诊断
   （不变量 13、20）。
 
@@ -1012,7 +1063,7 @@ Present
 14. 单线程与多线程路径应保持一致的渲染结果；
 15. 公共 API 头（`include/morrow/`）不得出现 GL/EGL/GLFW/glad 的类型、头文件、宏与
     平台宏分支；GL 后端仅 `renderer/device/` 与 `platform/` 实现可见（门禁 M1/M2，
-    `road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md` §8）；
+    `design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md` §8）；
 16. `gl*` 调用只允许存在于 `GLRenderDevice`、`GlResourceObjects`、
     `ShaderBinaryCache` 及其等价私有实现内；
 17. 原生窗口句柄只进不出：经 `WindowInfo` 注入，引擎不回吐可强转的窗口/表面句柄；
@@ -1026,3 +1077,15 @@ Present
     （像素上传、模糊 VBO 等）单独收紧，禁止无界增长的回收池；
 21. 背景模糊是分段绘制而非全局后处理：模糊源仅包含分段边界以下内容，分段与
     面片绘制不得改变既有 painter's order 和 displayLayer 语义。
+22. 能以实例槽表达的控件参数（颜色、进度、状态位、动画相位等随控件实例变化的量）
+    必须经 SSBO layout 绑定表进实例槽（color0/color1/geomAttr/stateAttr/extraAttr），
+    不得进入材质状态 hash、mesh 顶点或新 shader 变体；批内恒定的量（AA 带宽、
+    texel size 等）不占实例槽。SSBO 合批路径只消费绑定表字段与纹理，未登记参数
+    会被静默丢弃；合并批填充时的参数绑定护栏按 (layout, 参数) 限流告警（LOG_W）。
+23. 设备层之外的 GPU 删除只经 `GPUResourceDomain` 出口：设备存活时转发设备
+    （单线程直通 / 多线程入队），关停后计数丢弃并告警；资源类析构不得直接经
+    全局服务取设备发删除（`design/GPU_RESOURCE_LIFECYCLE_PROPOSAL.md` §3）。
+24. 引擎关停走显式五阶段协议（停帧 → 释放资源所有者 → sync → 关停审计 →
+    拆设备与上下文）；资源所有者（窗口 UI 树 / 批次池 / 静态图集 / 内建资源 /
+    模糊链 / 字体 / 纹理管理器）必须在设备拆除前释放，进程级缓存不得持有
+    GPU 对象；同进程重建引擎是被禁止的场景，构造时报确定性错误。

@@ -12,8 +12,11 @@
 #include "morrow/elements/MRButton.h"
 #include "morrow/elements/MRLineEdit.h"
 #include "morrow/elements/MRPopupMenu.h"
+#include "morrow/scene3d/FrameState.h"
+#include "panels/AnimationPanel.h"
 #include "panels/InspectorPanel.h"
 #include "panels/ViewportPanel.h"
+#include "renderer/resource/ssbo/layouts/EyeIconSSBOLayout.h"
 
 namespace {
 std::wstring wide(const std::string& text) {
@@ -33,6 +36,31 @@ std::string narrow(const std::wstring& text) {
         return std::string(text.begin(), text.end());
     }
 }
+/// 可见性眼睛图标：eye_icon shader 的 SDF 眼睛（mode 0 睁眼 / 1 闭眼）。
+class EyeIcon : public morrow::UIWidget {
+public:
+    static std::shared_ptr<EyeIcon> create(int mode) {
+        return std::shared_ptr<EyeIcon>(new EyeIcon(mode));
+    }
+
+    void setColor(const morrow::Vector4& color) {
+        m_material->setVector("color", color);
+    }
+
+private:
+    explicit EyeIcon(int mode) : UIWidget(true) {
+        setWidgetType("MREyeIcon");
+        m_material->setShader("eye_icon");
+        m_material->setSSBOLayout(std::make_shared<morrow::EyeIconSSBOLayout>());
+        m_material->setFloat("rounding", 0.0f);
+        m_material->setFloat("mode", static_cast<float>(mode));
+        m_material->setVector("color", morrow::Vector4(0.78f, 0.82f, 0.88f, 1.0f));
+        m_material->setVector("displaySize", getComponent<morrow::Transform>()->getSize());
+        getComponent<morrow::Transform>()->addSizeChangeListener([this]() {
+            m_material->setVector("displaySize", getComponent<morrow::Transform>()->getSize());
+        });
+    }
+};
 }  // namespace
 
 namespace morrow::editor {
@@ -69,8 +97,13 @@ void SceneTreePanel::refresh() {
     const float panelWidth = std::max(80.0f, panel->getTransform()->getSize().x);
     for (const auto& item : m_shell.m_session->model().buildSceneTree()) {
         const auto id = item.id;
-        auto button = m_shell.addButton(panel, std::wstring(item.depth * 2, L' ') + wide(item.name), 8.0f + item.depth * 12.0f, y,
-                                        std::max(40.0f, panelWidth - 16.0f - item.depth * 12.0f), 30.0f, [this, id] {
+        std::wstring label = std::wstring(item.depth * 2, L' ') + wide(item.name);
+        if (item.locked)
+            label += L"  [L]";
+        // 行尾预留可见性眼睛（Godot 语义：点击切换 visible，不改变选中）
+        constexpr float kEyeWidth = 28.0f;
+        const float rowX = 8.0f + item.depth * 12.0f;
+        auto button = m_shell.addButton(panel, label, rowX, y, std::max(40.0f, panelWidth - 16.0f - item.depth * 12.0f - kEyeWidth), 30.0f, [this, id] {
                                             std::string error;
                                             if (m_shell.m_session->selectNode(id, false, error)) {
                                                 m_shell.m_inspector->clearAsset();
@@ -81,7 +114,24 @@ void SceneTreePanel::refresh() {
                                         });
         button->setWidgetName("SceneTree_" + item.id);
         button->setTextAlign(HorizontalAlignment::LEFT, VerticalAlignment::CENTER);
-        rows.push_back({item.id, button});
+        auto eye = MRButton::create();
+        eye->setWidgetName("SceneTreeEye_" + item.id);
+        auto icon = EyeIcon::create(item.visible ? 0 : 1);
+        icon->setColor(item.visible ? Vector4(0.78f, 0.82f, 0.88f, 1.0f) : Vector4(0.95f, 0.75f, 0.35f, 1.0f));
+        icon->getTransform()->setSize(18.0f, 18.0f);
+        icon->getTransform()->setPosition((kEyeWidth - 18.0f) * 0.5f, 6.0f, 0.0f);
+        eye->addChild(icon);
+        eye->getTransform()->setPosition(rowX + button->getTransform()->getSize().x + 2.0f, y, 0.0f);
+        eye->getTransform()->setSize(kEyeWidth - 2.0f, 30.0f);
+        m_shell.m_buttonConnections.emplace_back(eye->events().onClicked.connect([this, id, visible = item.visible](BaseButton&) {
+            // 随后的行重建会销毁正在派发点击的按钮：推迟到本次事件派发结束后执行
+            if (m_shell.m_engine && m_shell.m_engine->getFrameState())
+                m_shell.m_engine->getFrameState()->callAfterTouched.push_back([this, id, visible] { toggleVisibility(id, visible); });
+            else
+                toggleVisibility(id, visible);
+        }));
+        panel->addChild(eye);
+        rows.push_back({item.id, button, eye, !item.visible});
         if (auto interaction = button->getComponent<Interaction>()) {
             const auto parentId = item.id;
             contextConnections.emplace_back(interaction->addEventListener(
@@ -110,23 +160,49 @@ void SceneTreePanel::refreshSelectionStyles() {
             continue;
         const bool isSelected = std::find(selected.begin(), selected.end(), row.nodeId) != selected.end();
         const bool isDropTarget = dragging && row.nodeId == dropTarget;
+        // 隐藏节点的名字变暗（Godot 语义）
+        const float textAlpha = row.hidden ? 0.5f : 1.0f;
+        Vector4 background;
         if (isDropTarget) {
-            row.button->setTextColor(Vector4(1.0f, 1.0f, 1.0f, 1.0f));
-            row.button->setBackgroundColor(Vector4(0.15f, 0.52f, 0.38f, 1.0f));
+            background = Vector4(0.15f, 0.52f, 0.38f, 1.0f);
+            row.button->setTextColor(Vector4(1.0f, 1.0f, 1.0f, textAlpha));
+            row.button->setBackgroundColor(background);
             row.button->setHoverColor(Vector4(0.20f, 0.64f, 0.46f, 1.0f));
             row.button->setPressedColor(Vector4(0.11f, 0.42f, 0.30f, 1.0f));
         } else if (isSelected) {
-            row.button->setTextColor(Vector4(1.0f, 1.0f, 1.0f, 1.0f));
-            row.button->setBackgroundColor(Vector4(0.16f, 0.34f, 0.62f, 1.0f));
+            background = Vector4(0.16f, 0.34f, 0.62f, 1.0f);
+            row.button->setTextColor(Vector4(1.0f, 1.0f, 1.0f, textAlpha));
+            row.button->setBackgroundColor(background);
             row.button->setHoverColor(Vector4(0.22f, 0.44f, 0.74f, 1.0f));
             row.button->setPressedColor(Vector4(0.11f, 0.27f, 0.52f, 1.0f));
         } else {
-            row.button->setTextColor(Vector4(0.82f, 0.86f, 0.92f, 1.0f));
-            row.button->setBackgroundColor(Vector4(0.13f, 0.15f, 0.19f, 1.0f));
+            background = Vector4(0.13f, 0.15f, 0.19f, 1.0f);
+            row.button->setTextColor(Vector4(0.82f, 0.86f, 0.92f, textAlpha));
+            row.button->setBackgroundColor(background);
             row.button->setHoverColor(Vector4(0.20f, 0.25f, 0.33f, 1.0f));
             row.button->setPressedColor(Vector4(0.10f, 0.22f, 0.42f, 1.0f));
         }
+        // 眼睛按钮与所在行同底色，悬停略亮以示可点
+        if (row.eye) {
+            row.eye->setBackgroundColor(background);
+            row.eye->setHoverColor(Vector4(0.24f, 0.30f, 0.40f, 1.0f));
+            row.eye->setPressedColor(Vector4(0.12f, 0.16f, 0.24f, 1.0f));
+        }
     }
+}
+
+void SceneTreePanel::toggleVisibility(const std::string& nodeId, bool visible) {
+    std::string error;
+    if (!m_shell.m_session->setProperty(nodeId, "visible", visible ? "false" : "true", false, error)) {
+        m_shell.setStatus(error);
+        return;
+    }
+    // 单节点同步即可（只应用 visible 键），无需整树重建
+    m_shell.m_viewport->syncRuntimeNode(nodeId, "visible");
+    m_shell.m_viewport->refreshSelectionOverlay();
+    refresh();
+    m_shell.m_inspector->refresh();
+    m_shell.setStatus(std::string(visible ? "Hid " : "Showed ") + nodeId);
 }
 
 std::string SceneTreePanel::nodeForWidget(const std::shared_ptr<Widget>& widget) const {
@@ -301,9 +377,11 @@ void SceneTreePanel::renameNode(const std::string& nodeId, const std::string& na
         return;
     }
     refresh();
-    m_shell.m_viewport->syncRuntimeNode(nodeId, false);
+    m_shell.m_viewport->syncRuntimeNode(nodeId, "name");
     m_shell.m_viewport->refreshSelectionOverlay();
     m_shell.m_inspector->refresh();
+    // 动画轨道行标签显示"节点名.属性"：改名后刷新（输入签名含节点名，变了才重建）
+    m_shell.m_animation->refresh();
     m_shell.setStatus("Renamed node " + nodeId + " to " + name);
 }
 

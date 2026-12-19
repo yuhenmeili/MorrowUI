@@ -4,6 +4,7 @@
 
 #include "morrow/base/MeshRenderer3D.h"
 #include "GpuTypes.h"
+#include "MaterialInternal.h"
 #include "scene3d/FrameStateLegacy.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <cstring>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "morrow/PerspectiveCamera.h"
 #include "RenderDeviceProxy.h"
 #include "Scene3DUBO.h"
@@ -153,13 +155,13 @@ void MeshRenderer3D::update(FrameStateSharedPtr frameState) {
         // and sets all stored uniforms (including the matrices above).
         pd.material->apply();
 
-        auto shader = pd.material->getShader();
+        const HwGPUProgram shader = MaterialInternal::shader(*pd.material);
         if (!shader.isValid())
             continue;
 
         RENDERINGTHREAD->bindUBO(shader, scene3DFrameUbo, "Scene3DFrame", kScene3DFrameBindingPoint);
         RENDERINGTHREAD->bindUBO(shader, m_impl->drawUbo, "Scene3DDraw", kScene3DDrawBindingPoint);
-        pd.material->bindScene3DMaterialUBO(shader);
+        pd.material->bindScene3DMaterialUBO();
 
         // Create VBO lazily (first update)
         if (!pd.vbo.isValid()) {
@@ -186,11 +188,16 @@ MeshRenderer3D::~MeshRenderer3D() {
     if (!m_impl)
         return;
 
+    // 删除统一经资源域出口（方案 A）：设备存活则转发，引擎已关停则计数丢弃。
     for (auto& prim : m_impl->prims) {
         if (prim.vbo.isValid()) {
-            RENDERINGTHREAD->deleteVBO(prim.vbo);
+            GPUResourceDomain::current().deleteVBO(prim.vbo);
             prim.vbo = HwVBO{0};
         }
+    }
+    if (m_impl->drawUbo.isValid()) {
+        GPUResourceDomain::current().deleteUBO(m_impl->drawUbo);
+        m_impl->drawUbo = HwUBO{0};
     }
 }
 }  // namespace morrow

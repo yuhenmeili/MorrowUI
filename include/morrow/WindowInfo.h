@@ -1,9 +1,9 @@
 //
 // WindowInfo — 窗口创建配置（公共）。
 //
-// Window 本身是引擎内部对象（单窗口假设，见
-// docs/road_map/PUBLIC_API_ENCAPSULATION_PROPOSAL.md §6.7）：应用经
-// EngineOptions::windowInfo 配置窗口，由引擎创建并维护。
+// 窗口实现为引擎内部对象（见 docs/design/PUBLIC_API_ENCAPSULATION_PROPOSAL.md
+// §6.7）：应用经 EngineOptions::windowInfo 配置主窗口，经 Engine::getWindow() / getWindow(displayId)
+// 取得窗口门面 morrow::Window 操作运行时能力。
 //
 
 #ifndef MORROW_WINDOWINFO_H
@@ -39,6 +39,15 @@ enum WindowMask : int32_t {
     SCREEN_SENSITIVITY_MASK_CLIPPED = (1 << 11),
 };
 
+/// 多屏渲染模式（仅当配置了多块屏时生效）：
+/// Mirror —— UI 只渲染一次到离屏 RT，各屏贴图上屏（等比缩放 + 黑边适配
+/// 分辨率差异，内容分辨率取主窗口尺寸）；
+/// Independent —— 每个窗口（displayId）各自渲染各自的 Scene2D 子树。
+enum class ScreenRenderMode : int32_t {
+    Mirror = 0,
+    Independent = 1,
+};
+
 struct WindowInfo {
     virtual ~WindowInfo() = default;
     std::string name = "default";
@@ -52,6 +61,12 @@ struct WindowInfo {
     int32_t displayId = 3;
     int32_t zorder = 4000;
     WindowMask sensitivity = WindowMask::SCREEN_SENSITIVITY_MASK_ALWAYS;
+    // <0: Screen assigns the pipeline (existing path). >=0: before creating
+    // window buffers, bind DISPLAY, OR SCREEN_USAGE_OVERLAY into the current
+    // usage, then set PIPELINE to this id. Buffer size matches the window.
+    // This field changes sizeof(WindowInfo): rebuild the engine library and
+    // clients together.
+    int32_t pipeline = -1;
 };
 
 using WindowInfoSharedPtr = std::shared_ptr<WindowInfo>;

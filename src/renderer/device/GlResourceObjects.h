@@ -25,15 +25,36 @@ public:
         glDeleteProgram(ProgramID);
     }
 
+    // uniform / attribute location 与 GL 程序对象恒定，缓存查询结果：
+    // 每次 draw 的每个 uniform 省一次驱动侧字符串查询（PERFORMANCE_OPTIMIZATION_ROADMAP.md
+    // R-2；缓存挂在 GlProgram 内与对象同生命周期，不存在跨程序的过期条目）。
+    // 未使用 uniform 返回 -1，同样缓存——glUniform* 对 -1 静默忽略，行为不变。
+    // 仅渲染线程（多线程）或引擎线程（单线程模式）访问，无需加锁。
     GLint getUniformLocation(const std::string& name) const {
-        return glGetUniformLocation(ProgramID, name.c_str());
+        auto it = m_uniformLocations.find(name);
+        if (it != m_uniformLocations.end()) {
+            return it->second;
+        }
+        const GLint location = glGetUniformLocation(ProgramID, name.c_str());
+        m_uniformLocations.emplace(name, location);
+        return location;
     }
 
     GLint getAttribLocation(const std::string& name) const {
-        return glGetAttribLocation(ProgramID, name.c_str());
+        auto it = m_attribLocations.find(name);
+        if (it != m_attribLocations.end()) {
+            return it->second;
+        }
+        const GLint location = glGetAttribLocation(ProgramID, name.c_str());
+        m_attribLocations.emplace(name, location);
+        return location;
     }
 
     GLuint ProgramID;
+
+private:
+    mutable std::unordered_map<std::string, GLint> m_uniformLocations;
+    mutable std::unordered_map<std::string, GLint> m_attribLocations;
 };
 
 class GlTexture2D {
@@ -90,14 +111,29 @@ public:
 
 class GlSSBO {
 public:
+    // 持久映射环形分段数：与渲染命令环形槽位（kRingSize=3）同深，
+    // 每段独立 fence 做 GPU 帧隔离（写入前等待该段上一次写入的 fence）。
+    static constexpr uint32_t kSectionCount = 3;
+
     ~GlSSBO() {
         if (bufferID)
             glDeleteBuffers(1, &bufferID);
+        for (void*& fence : sectionFences) {
+            if (fence)
+                glDeleteSync(static_cast<GLsync>(fence));
+        }
     }
 
     GLuint bufferID = 0;
     size_t bufferSize = 0;
     uint32_t bindingPoint = 0;
+
+    // ── 持久映射环形分段（glBufferStorage，唯一上传路径，无回退）──
+    bool persistentMapped = false;
+    void* mappedBase = nullptr;
+    size_t sectionBytes = 0;
+    void* sectionFences[kSectionCount] = {};
+    bool bindingValidated = false;
 };
 
 class GlRenderTarget {

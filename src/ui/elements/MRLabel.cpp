@@ -18,7 +18,8 @@
 namespace morrow {
 namespace {
 // 生成单个字符的字形四边形顶点/UV/索引（贴到调用方已收集的网格数组尾部）。
-void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY,
+// a_position.z 携带字形所在图集页号（font.vert 消费，变换前置 0）。
+void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY, int32_t page,
                      std::vector<Vector3>& vertices,
                      std::vector<Vector2>& uvs,
                      std::vector<int16_t>& indices) {
@@ -36,12 +37,13 @@ void renderGlyphQuad(const FontGlyph* glyph, float x, float baselineY,
 
     // 获取当前顶点索引
     auto currentIndex = static_cast<int16_t>(vertices.size());
+    const float pageZ = static_cast<float>(page);
 
     // 添加四个顶点（逆时针顺序）
-    vertices.emplace_back(x0, y0, 0.0f); // 左上
-    vertices.emplace_back(x1, y0, 0.0f); // 右上
-    vertices.emplace_back(x1, y1, 0.0f); // 右下
-    vertices.emplace_back(x0, y1, 0.0f); // 左下
+    vertices.emplace_back(x0, y0, pageZ); // 左上
+    vertices.emplace_back(x1, y0, pageZ); // 右上
+    vertices.emplace_back(x1, y1, pageZ); // 右下
+    vertices.emplace_back(x0, y1, pageZ); // 左下
 
     // 添加纹理坐标
     uvs.emplace_back(u0, v0); // 左上
@@ -76,6 +78,10 @@ MRLabel::MRLabel() {
     const float sdfScale = m_fontSize / DynamicFont::REFERENCE_FONT_SIZE;
     m_material->setFloat("sdfScale", sdfScale);
     m_shadowMaterial->setFloat("sdfScale", sdfScale);
+    // 文字描边：默认关闭（宽度 0 / 描边色全透明）；过渡带 0.5px = 既有 AA
+    m_material->setVector("outlineColor", Vector4(0.0f, 0.0f, 0.0f, 0.0f));
+    m_material->setFloat("outlineWidth", 0.0f);
+    m_material->setFloat("outlineSoftness", 0.5f);
     auto transform = getComponent<Transform>();
     transform->addSizeChangeListener([this]() {
         m_isAlignDirty = true;
@@ -162,15 +168,53 @@ Vector2 MRLabel::getTextExtents() const {
     return Vector2(m_textWidth, m_textHeight);
 }
 
+const std::wstring& MRLabel::getText() const {
+    return m_text;
+}
+
+MRLabel::~MRLabel() {
+    // 注销页引用（回收选页的引用计数来源）；m_font shared_ptr 在成员析构前有效
+    if (m_font) {
+        m_font->ClearPageUsage(this);
+    }
+}
+
 void MRLabel::update(FrameStateSharedPtr frameState) {
-    // 其他 MRLabel 可能在本帧扩容并替换了共享 DynamicFont 的图集。
-    // 当前 Mesh 的 UV 和材质纹理都可能对应旧图集，因此需要重建。
-    if (m_font && m_font->GetTextureAtlasVersion() != m_fontAtlasVersion) {
+    // 其他 MRLabel 可能在本帧为共享字体新建了图集页；页数变化只需重绑纹理
+    //（Mesh 的 UV / 页号不变，不需要重新布局或重建 Mesh）。
+    if (m_font && m_boundPageCount != static_cast<uint32_t>(m_font->GetPageCount())) {
+        BindPageTextures();
+    }
+
+    // 页回收使字形记录整体失效：重新布局（重新请求被回收的字）
+    if (m_font && m_layoutEpochSeen != 0 && m_font->GetGlyphLayoutEpoch() != m_layoutEpochSeen) {
         m_isTextLayoutDirty = true;
         m_isAlignDirty = true;
+        m_waitingGlyphs.clear();
+    }
+
+    // 等待列表里有字形刚就绪 / 失败：只重建 Mesh（advance 不变，无需重新布局）
+    if (m_font && !m_waitingGlyphs.empty() && m_font->GetGlyphReadyEpoch() != m_glyphReadyEpoch) {
+        std::vector<int32_t> stillWaiting;
+        for (const int32_t codepoint : m_waitingGlyphs) {
+            const FontGlyph glyph = m_font->GetGlyph(codepoint, m_fontSize);
+            if (glyph.state == GlyphState::Pending) {
+                stillWaiting.push_back(codepoint);
+            }
+        }
+        m_glyphReadyEpoch = m_font->GetGlyphReadyEpoch();
+        if (stillWaiting.size() != m_waitingGlyphs.size()) {
+            m_waitingGlyphs = std::move(stillWaiting);
+            createTextMesh();
+        }
     }
 
     if (m_isTextLayoutDirty || m_isAlignDirty) {
+        if (m_font) {
+            // 换字体前注销旧字体的页引用
+            m_font->ClearPageUsage(this);
+            m_pageUsageMask = 0;
+        }
         m_font = fonts_internal::getFont(m_fontName);
         if (!m_font && !m_text.empty()) {
             LOG_E("MRLabel failed to resolve font '{}' for text length {}", m_fontName, m_text.size());
@@ -178,27 +222,38 @@ void MRLabel::update(FrameStateSharedPtr frameState) {
 
         processTextLayout();
 
-        // processTextLayout() 中的 GetGlyph 可能触发图集扩容，
-        // 因此只在布局完成后绑定一次，确保使用的是最新图集。
+        // processTextLayout() 中的 GetGlyph 可能触发新建图集页，
+        // 因此只在布局完成后绑定一次，确保使用的是最新页集合。
         if (m_font) {
-            m_material->setTexture("texture", m_font->GetTextureAtlas());
-            m_shadowMaterial->setTexture("texture", m_font->GetTextureAtlas());
+            BindPageTextures();
         }
 
         applyAlignment();
         createTextMesh();
         m_isTextLayoutDirty = false;
         m_isAlignDirty = false;
-        if (m_font) {
-            // 在布局完成后读取版本，覆盖本次布局中可能触发的扩容。
-            m_fontAtlasVersion = m_font->GetTextureAtlasVersion();
-        }
     }
 
     // 先阴影后文字：自然收集顺序满足层序（阴影画在先绘制内容之上、自己文字之下）
     submitTextShadow(frameState);
 
     UIWidget::update(frameState);
+}
+
+void MRLabel::BindPageTextures() {
+    if (!m_font) {
+        return;
+    }
+    const int32_t pageCount = m_font->GetPageCount();
+    for (int32_t i = 0; i < pageCount; ++i) {
+        // 页 0 的槽位名是 texture，与既有 shader / 材质键保持一致
+        const std::string name = i == 0 ? std::string("texture") : "texturePage" + std::to_string(i);
+        const auto& page = m_font->GetPage(i);
+        m_material->setTexture(name, page);
+        m_shadowMaterial->setTexture(name, page);
+    }
+    // 页数只增不减（新建页 / 回收复用均不改页数），无需清理多余槽位
+    m_boundPageCount = static_cast<uint32_t>(pageCount);
 }
 
 void MRLabel::submitTextShadow(FrameStateSharedPtr frameState) {
@@ -232,6 +287,21 @@ void MRLabel::setTextShadowBlur(float blur) {
 void MRLabel::setTextShadowSpread(float spread) {
     m_shadowMaterial->setFloat("shadowSpread", spread);
     requestRender("setTextShadowSpread");
+}
+
+void MRLabel::setOutlineColor(const Vector4& color) {
+    m_material->setVector("outlineColor", color);
+    requestRender("setOutlineColor");
+}
+
+void MRLabel::setOutlineWidth(float width) {
+    m_material->setFloat("outlineWidth", std::max(width, 0.0f));
+    requestRender("setOutlineWidth");
+}
+
+void MRLabel::setOutlineSoftness(float softness) {
+    m_material->setFloat("outlineSoftness", std::max(softness, 0.0f));
+    requestRender("setOutlineSoftness");
 }
 
 //核心布局处理函数
@@ -313,8 +383,6 @@ void MRLabel::processTextLayout() {
     // 计算文本总尺寸
     m_textWidth = maxLineWidth;
     m_textHeight = m_lines.size() * metrics.lineHeight * m_lineSpacing;
-    // 本串所需字形已在本轮 GetGlyph 中生成，整串一次性提交到 GPU
-    m_font->FlushPendingUploads();
 }
 
 //核心对齐应用函数（局部坐标系：左上角为 (0,0)，x 向右、y 向下，与 Transform 的 localPosition=左上角 一致）
@@ -372,7 +440,13 @@ void MRLabel::createTextMesh() {
     auto transform = getComponent<Transform>();
     auto mesh = getComponent<MeshFilter>()->getMesh();
     mesh->clear();
+    m_waitingGlyphs.clear();
     if (!m_font || m_lines.empty() || !transform) {
+        // 空文本：注销页引用
+        if (m_font && m_pageUsageMask != 0) {
+            m_font->SetPageUsage(this, 0);
+            m_pageUsageMask = 0;
+        }
         return;
     }
 
@@ -381,6 +455,7 @@ void MRLabel::createTextMesh() {
     std::vector<int16_t> indices;
 
     const auto& metrics = m_font->GetMetrics(m_fontSize);
+    uint32_t pageMask = 0;
 
     // 为每一行生成网格
     for (const auto& line : m_lines) {
@@ -392,9 +467,23 @@ void MRLabel::createTextMesh() {
 
             const FontGlyph glyph = m_font->GetGlyph(c, m_fontSize);
             if (!glyph.generated) continue;
+            if (glyph.state == GlyphState::Pending) {
+                // 工线程尚未产出：跳过并记入等待列表（几何已确定，
+                // 不重新布局；就绪后由 update 扫描重建 Mesh）
+                if (std::find(m_waitingGlyphs.begin(), m_waitingGlyphs.end(), static_cast<int32_t>(c)) == m_waitingGlyphs.end()) {
+                    m_waitingGlyphs.push_back(static_cast<int32_t>(c));
+                }
+                continue;
+            }
+            if (glyph.state == GlyphState::Failed) continue;
 
-            // 渲染字符四边形
-            renderGlyphQuad(&glyph, currentX, baselineY, vertices, uvs, indices);
+            // 渲染字符四边形（a_position.z 携带页号）。Ready 只表示无需等待
+            // 纹素：空格等不可见字形无单元，width = height = 0，只步进不出
+            // quad，也不登记页引用
+            if (glyph.width > 0.0f && glyph.height > 0.0f) {
+                renderGlyphQuad(&glyph, currentX, baselineY, glyph.page, vertices, uvs, indices);
+                pageMask |= 1u << glyph.page;
+            }
             currentX += glyph.advance + m_characterSpacing;
         }
     }
@@ -412,5 +501,15 @@ void MRLabel::createTextMesh() {
     mesh->setVertices(vertices);
     mesh->setUVs(uvs);
     mesh->setIndices(indices);
+
+    if (m_font) {
+        // 登记页引用（页回收选页依据）；掩码不变时哈希表写入也无害，先比较省一次
+        if (pageMask != m_pageUsageMask) {
+            m_font->SetPageUsage(this, pageMask);
+            m_pageUsageMask = pageMask;
+        }
+        m_glyphReadyEpoch = m_font->GetGlyphReadyEpoch();
+        m_layoutEpochSeen = m_font->GetGlyphLayoutEpoch();
+    }
 }
 } // namespace morrow

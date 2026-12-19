@@ -30,7 +30,7 @@ cmake --build build --target PMemoryDemo
 ### OES 纹理（`Texture::create(ImageType::OES)`）
 - 外部纹理入口：pmem / EGLImage / 平台视频缓冲统一走 OES 路径
   （`image_oes` shader 采样 `samplerExternalOES`）。
-- 相关设计见 [OES_TEXTURE_FENCE_DESIGN.md](../road_map/OES_TEXTURE_FENCE_DESIGN.md)。
+- 相关设计见 [OES_TEXTURE_FENCE_DESIGN.md](../design/OES_TEXTURE_FENCE_DESIGN.md)。
 
 ### `global_tools::loadPmemData`
 - 平台工具函数：把 QNX pmem 设备缓冲映射为可交给纹理的句柄，避免 CPU 侧拷贝。

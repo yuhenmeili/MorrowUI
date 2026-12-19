@@ -4,12 +4,14 @@
 
 #include "morrow/Texture.h"
 #include "GpuTypes.h"
+#include "TextureInternal.h"
 
 #include <cstring>
 #include <fstream>
 #include <iostream>
 
 #include "GlobalObject.h"
+#include "GPUResourceDomain.h"
 #include "MathUtils.h"
 #include "PixelFormat.h"
 #include "TextureLoader.h"
@@ -54,19 +56,26 @@ TextureSharedPtr Texture::create(ImageType imageType) {
     return texturePtr;
 }
 
-Texture::Texture(ImageType imageType) {
+// 内部 GPU 状态（公共头不可见）：纹理句柄。
+struct Texture::TextureGpuState {
+    HwTexture2D handle{0};
+};
+
+Texture::Texture(ImageType imageType) : m_gpuState(std::make_unique<TextureGpuState>()) {
     m_textureData = std::make_unique<TextureData>();
     m_textureInfo->imageType = imageType;
-    m_debugObject.setName(m_uniqueID);
 }
 
 Texture::~Texture() {
     LOG_I("cleanupGPU texture {}", getImageInfo().c_str());
-    if (m_textureHandle.isValid()) {
-        RENDERINGTHREAD->deleteTexture2D(m_textureHandle);
-    }
+    // GPU 纹理删除统一经资源域出口（方案 A，替代 3190a71 的手写销毁顺序防护）：
+    // 设备存活则转发删除，引擎已关停则计数丢弃。管理器注销仍在此处判空
+    //（CPU 侧注册表，与 GPU 设备关停独立）。
+    GPUResourceDomain::current().deleteTexture2D(m_gpuState->handle);
     m_textureInfo->textureDataRawPtr = nullptr;
-    GlobalObject::getInstance().getTextureManager()->removeTexture(m_uniqueID);
+    if (const auto textureManager = GlobalObject::getInstance().getTextureManager()) {
+        textureManager->removeTexture(m_uniqueID);
+    }
 }
 
 Texture& Texture::setImageUrl(const std::string& imageUrl) {
@@ -178,7 +187,6 @@ Texture& Texture::setOESTextureData(void* textureData, int32_t imageWidth, int32
 
 Texture& Texture::setTextureName(std::string textureName) {
     m_textureInfo->textureName = textureName;
-    m_debugObject.setName(m_textureInfo->textureName);
     return *this;
 }
 
@@ -246,8 +254,8 @@ void Texture::prepare() {
 }
 
 void Texture::render(FrameStateSharedPtr frameState) {
-    if (!m_textureHandle.isValid()) {
-        m_textureHandle = RENDERINGTHREAD->createTexture2D(m_textureInfo->imageType);
+    if (!m_gpuState->handle.isValid()) {
+        m_gpuState->handle = RENDERINGTHREAD->createTexture2D(m_textureInfo->imageType);
     }
         if (m_textureInfo->textureNeedUpLoad) {
             if (m_textureInfo->imageType == ImageType::IMAGE) {
@@ -281,7 +289,7 @@ void Texture::render(FrameStateSharedPtr frameState) {
 }
 
 void Texture::bindTexture(int32_t index) {
-    RENDERINGTHREAD->useTexture2D(m_textureHandle, index);
+    RENDERINGTHREAD->useTexture2D(m_gpuState->handle, index);
 }
 
 void Texture::debugTexture(const std::string& widgetIdentityInfo) {
@@ -313,7 +321,7 @@ bool Texture::deployTexture() {
     m_textureData->cpuPixelOwner =
         m_textureInfo->textureDataBuffer ? std::static_pointer_cast<void>(m_textureInfo->textureDataBuffer) : std::static_pointer_cast<void>(m_textureInfo->textureDataSharedPtr);
     m_textureData->gpuUseCompleteCallback = std::move(m_textureInfo->gpuUseCompleteCallback);
-    RENDERINGTHREAD->updateTexture2D(m_textureHandle, *m_textureData);
+    RENDERINGTHREAD->updateTexture2D(m_gpuState->handle, *m_textureData);
 
     // updateTexture2D copies the TextureData into the command payload (or
     // consumes it immediately in single-threaded mode). The Texture object
@@ -450,4 +458,13 @@ void Texture::finishBasisuLoad(uint32_t width, uint32_t height, bool compressed)
 void Texture::reUploadTexture(const char* result) {
     m_textureInfo->textureNeedUpLoad = true;
 }
+
+HwTexture2D TextureInternal::handle(const Texture& texture) {
+    return texture.m_gpuState->handle;
+}
+
+HwTexture2D& TextureInternal::handleRef(Texture& texture) {
+    return texture.m_gpuState->handle;
+}
+
 }  // namespace morrow

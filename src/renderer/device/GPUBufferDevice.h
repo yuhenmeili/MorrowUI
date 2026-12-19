@@ -35,10 +35,17 @@ public:
 
     virtual void bindUBO(HwGPUProgram program, HwUBO ubo, const std::string& blockName, uint32_t bindingPoint) = 0;
 
+    /// 删除 UBO（设备接口原先缺失，UBO 只能随设备销毁兜底回收；现由资源域
+    /// 出口在所有者析构时正常删除）
+    virtual void deleteUBO(HwUBO ubo) = 0;
+
     //---------------------------------------------------SSBO---------------------------------------------------
     virtual HwSSBO createSSBO() = 0;
 
     virtual void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) = 0;
+
+    /// 删除 SSBO（含持久映射环形分段的 fence 清理，见 ~GlSSBO）
+    virtual void deleteSSBO(HwSSBO ssbo) = 0;
 
     //---------------------------------------------------GPU Fence（用于资源回收）---------------------------------------------------
     /// 在 GPU 命令流中插入 fence，返回不透明句柄（GL 下为 GLsync）。

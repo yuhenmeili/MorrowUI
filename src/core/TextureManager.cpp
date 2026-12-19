@@ -25,4 +25,15 @@ void TextureManager::removeTexture(const std::string& name)
         m_textures.erase(name);
     }
 }
+
+TextureSharedPtr TextureManager::getBuiltinWhiteTexture()
+{
+    if (!m_builtinWhiteTexture) {
+        m_builtinWhiteTexture = Texture::create(ImageType::IMAGE);
+        auto pixels = std::make_shared<std::vector<unsigned char>>(4, 255);
+        m_builtinWhiteTexture->setTextureData(pixels, 1, 1, PixelDataFormat::RGBA);
+        m_builtinWhiteTexture->setTextureName("morrow_default_white");
+    }
+    return m_builtinWhiteTexture;
+}
 } // MORROWGUI

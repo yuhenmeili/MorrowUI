@@ -139,6 +139,22 @@ public:
     /// 查询打包时附加的整数值（libGDX 扩展字段）。
     std::vector<int32_t> findValue(const std::string& name) const;
 
+    /// 是否带九宫格边框元数据（图集帧的 split 字段）。
+    bool hasSplit() const;
+
+    /// split 四边边框（源图像素）。.atlas 文件顺序为 left, right, top, bottom，
+    /// 此处按语义命名取对应分量，缺失分量返回 0。
+    int32_t getSplitLeft() const;
+
+    int32_t getSplitRight() const;
+
+    int32_t getSplitTop() const;
+
+    int32_t getSplitBottom() const;
+
+    /// 图集帧的 pad 字段（布局语义，渲染不消费）；未设置返回空。
+    std::vector<int32_t> getPad() const;
+
 private:
     TextureSharedPtr m_texture;
     float m_u = 0.0f;

@@ -21,6 +21,8 @@ public:
     /// 销毁弹跳特效组件。
     ~MRBounce() override = default;
 
+    void update(FrameStateSharedPtr frameState) override;
+
 private:
     MRBounce();
 };

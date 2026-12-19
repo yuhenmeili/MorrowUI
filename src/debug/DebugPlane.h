@@ -8,7 +8,6 @@
 #include <memory>
 
 namespace morrow {
-class Window;
 struct FrameState;
 class MRLabel;
 
@@ -30,6 +29,8 @@ private:
     std::shared_ptr<MRLabel> m_frameLabel;
 
     std::shared_ptr<MRLabel> m_batchLabel;
+
+    std::shared_ptr<MRLabel> m_fontLabel;
 
     bool m_visible = false;
 };

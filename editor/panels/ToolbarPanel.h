@@ -23,6 +23,6 @@ private:
 public:
     std::shared_ptr<UIWidget>& panel = m_root;
 };
-} // namespace morrow::editor
+}  // namespace morrow::editor
 
 #endif

@@ -15,6 +15,16 @@
 #   2. GL 常量与函数：GL_XXX、glXxx(...)
 #   3. 窗口系统/图形 API 头：GLES、EGL、GLFW、glad、screen.h 及引擎的 GL 头 shim
 
+# 本脚本以 cmake -P 脚本模式运行：脚本模式没有 cmake_minimum_required 的
+# 策略提升，if(... IN_LIST ...)（CMP0057）默认 OLD 行为下直接报
+# "Unknown arguments specified"，此处显式开启。
+if(POLICY CMP0057)
+    cmake_policy(SET CMP0057 NEW)
+endif()
+# 同理：脚本模式下 CMP0007（list 不再忽略空元素）默认 OLD，逐行扫描会刷屏警告。
+if(POLICY CMP0007)
+    cmake_policy(SET CMP0007 NEW)
+endif()
 if(NOT DEFINED API_GATE_FATAL)
     set(API_GATE_FATAL ON)
 endif()
@@ -130,11 +140,14 @@ foreach(_file IN LISTS _closure)
             endif()
         endforeach()
 
-        # 3.3 GL_ 常量 / glXxx 函数 / EGL 与 GLFW 词汇
+        # 3.3 GL_ 常量 / glXxx 函数 / EGL 与 GLFW 词汇 / 引擎 GPU 句柄类型
+        #（句柄值不进公共 API：MaterialInternal / TextureInternal 是仅有的
+        # 合法出口，见 5.7 收敛；命中即公共面重新泄漏了 Hw 句柄）
         foreach(_pat "[^A-Za-z0-9_]GL_[A-Z0-9_]+"
                      "(^|[^A-Za-z0-9_])gl[A-Z][A-Za-z0-9]*"
                      "[^A-Za-z0-9_]EGL[A-Z]"
-                     "[^A-Za-z0-9_]GLFW[A-Za-z]*")
+                     "[^A-Za-z0-9_]GLFW[A-Za-z]*"
+                     "(^|[^A-Za-z0-9_])Hw(Texture2D|VBO|UBO|SSBO|GPUProgram|RenderTarget)([^A-Za-z0-9_]|$)")
             string(REGEX MATCH "${_pat}" _hit "${_line}")
             if(_hit)
                 string(APPEND _violations

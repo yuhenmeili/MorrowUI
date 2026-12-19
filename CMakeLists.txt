@@ -47,6 +47,17 @@ endif()
 
 option(MORROW_ENABLE_LTO "Enable link-time optimization (-flto) in release-like builds" OFF)
 option(MORROW_ENABLE_STRIP "Strip symbols from release-like executables at link (-Wl,-s)" OFF)
+# 关停审计断言（提案 §8 决策点 2 / 评估文档决策点 5）：测试构建（Debug）
+# 默认开启——关停审计发现存活 GPU 对象即断言失败；Release 系构建默认关闭
+#（仅 LOG_E 日志）。显式 -DMORROW_ENABLE_RESOURCE_AUDIT_ASSERT=ON/OFF 可覆盖。
+if(NOT DEFINED CACHE{MORROW_ENABLE_RESOURCE_AUDIT_ASSERT} AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(MORROW_ENABLE_RESOURCE_AUDIT_ASSERT ON)
+endif()
+option(MORROW_ENABLE_RESOURCE_AUDIT_ASSERT
+       "Assert on live GPU resources at engine shutdown audit (for test builds)" OFF)
+if(MORROW_ENABLE_RESOURCE_AUDIT_ASSERT)
+    add_definitions(-DMORROW_RESOURCE_AUDIT_ASSERT=1)
+endif()
 
 if(MSVC)
     string(APPEND CMAKE_CXX_FLAGS " /GR /std:c++17")
@@ -129,4 +140,20 @@ foreach(FILE_PATH ${DEMO_LIST})
     target_link_libraries(${FILE_NAME} morrow)
     add_dependencies(${FILE_NAME} morrow_copy_assets)
 endforeach()
+
+# 关停协议验收探针（probes/）：444416d 起作为自动化验收用例维护，
+# 此前需手工编译链接（评估文档决策点 4）；QNX 构建不产出桌面探针。
+# static_ort_probe 断言内部实现细节，经 PRIVATE include 取引擎实现头
+option(MORROW_BUILD_PROBES "Build engine acceptance probes (probes/)" ON)
+if(MORROW_BUILD_PROBES AND NOT MORROW_PLATFORM_IS_QNX)
+    file(GLOB PROBE_LIST ${CMAKE_CURRENT_SOURCE_DIR}/probes/*.cpp)
+    foreach(FILE_PATH ${PROBE_LIST})
+        get_filename_component(FILE_NAME ${FILE_PATH} NAME_WE)
+        add_executable(${FILE_NAME} ${FILE_PATH})
+        target_link_libraries(${FILE_NAME} morrow)
+        target_include_directories(${FILE_NAME} PRIVATE
+            $<TARGET_PROPERTY:morrow,INCLUDE_DIRECTORIES>)
+        add_dependencies(${FILE_NAME} morrow_copy_assets)
+    endforeach()
+endif()
 

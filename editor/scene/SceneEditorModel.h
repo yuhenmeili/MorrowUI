@@ -13,6 +13,8 @@ struct SceneTreeItem {
     std::string name;
     std::string type;
     int depth = 0;
+    bool locked = false;
+    bool visible = true;
 };
 
 struct InspectorProperty {
@@ -23,6 +25,16 @@ struct InspectorProperty {
     bool mixed = false;
     std::string component;
     std::string displayName;
+    /// schema 默认值（描述符带默认时非空 → 该行可重置）。始终携带、不随值变化：
+    /// 行结构因此稳定，当前值 != 默认值时 Inspector 才显示重置按钮。
+    std::string defaultValue;
+    /// number 属性的取值范围（渲染为滑块）。
+    bool hasRange = false;
+    float minValue = 0.0f;
+    float maxValue = 0.0f;
+    float stepValue = 1.0f;
+    /// enum 属性的取值表（渲染为下拉）。
+    std::vector<std::pair<std::string, std::string>> enumOptions;
 };
 
 struct SelectionState {

@@ -105,6 +105,12 @@ inline std::array<SSBOComponentSource, 4> displayGeomSlot() {
     return {materialVectorComponent("displaySize", 0), materialVectorComponent("displaySize", 1), materialFloat("rounding"), materialFloat("alpha")};
 }
 
+// 整槽位绑定同一个 Vector4 材质参数的 4 个分量（如九宫格的 patchMargins / patchRegion）
+inline std::array<SSBOComponentSource, 4> materialVector4Slot(std::string materialProperty) {
+    return {materialVectorComponent(materialProperty, 0), materialVectorComponent(materialProperty, 1),
+            materialVectorComponent(materialProperty, 2), materialVectorComponent(materialProperty, 3)};
+}
+
 // UIInstanceData 字段构造快捷方式
 inline SSBOFieldBinding uiSlotField(std::string shaderField, size_t offset, std::array<SSBOComponentSource, 4> components) {
     return makePackedVector4Field(std::move(shaderField), offset, std::move(components));
