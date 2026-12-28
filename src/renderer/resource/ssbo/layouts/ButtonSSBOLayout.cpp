@@ -7,7 +7,7 @@
 namespace morrow {
 
 // color0 = color，geomAttr = (displaySize.x, displaySize.y, rounding, alpha)，
-// stateAttr.x = useTexture。
+// stateAttr.x = useTexture；extraAttr = mesh UV 矩形（实例化四边形路径用）。
 ButtonSSBOLayout::ButtonSSBOLayout() {
     m_layout = makeLayout<UIInstanceData>("button");
     m_layout.fields = {
@@ -17,7 +17,7 @@ ButtonSSBOLayout::ButtonSSBOLayout() {
         uiSlotField("geomAttr", offsetof(UIInstanceData, geomAttr), displayGeomSlot()),
         uiSlotField("stateAttr", offsetof(UIInstanceData, stateAttr),
                     {materialFloat("useTexture"), constantFloat(0.0f), constantFloat(0.0f), constantFloat(0.0f)}),
-        uiSlotField("extraAttr", offsetof(UIInstanceData, extraAttr), zeroSlot())};
+        makeMeshUVRectField("extraAttr", offsetof(UIInstanceData, extraAttr))};
 }
 
 }  // namespace morrow

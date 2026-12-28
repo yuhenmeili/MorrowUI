@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
@@ -38,6 +39,7 @@ enum class SSBOFieldKind {
     WorldMatrix,     // 直接写入 Transform 世界矩阵（mat4）
     MaterialVector,  // 整个 vector 写入（Vector2/3/4）
     PackedVector4,   // 4 个分量打包为 vec4
+    MeshUVRect,      // 网格 UV 矩形（u0, v0, du, dv），单位四边形实例化用
     Custom           // 由 SSBOLayout::filler 处理
 };
 
@@ -107,6 +109,16 @@ inline SSBOFieldBinding makePackedVector4Field(std::string shaderField, size_t o
     return field;
 }
 
+inline SSBOFieldBinding makeMeshUVRectField(std::string shaderField, size_t offset) {
+    SSBOFieldBinding field;
+    field.shaderField = std::move(shaderField);
+    field.offset = offset;
+    field.type = ShaderDataType::Vector4;
+    field.kind = SSBOFieldKind::MeshUVRect;
+    field.source = SSBOValueSource::Custom;
+    return field;
+}
+
 // ── 分量来源辅助 ──
 inline SSBOComponentSource materialFloat(std::string materialProperty) {
     SSBOComponentSource source;
@@ -139,6 +151,13 @@ bool writeSSBOField(const SSBOFieldBinding& field, void* destination, const Rend
 struct SSBOLayout;
 
 bool fillSSBOInstance(const SSBOLayout& layout, void* destination, const RenderBatch& batch, size_t index);
+
+// R-1：把 layout 字段解析为材质内稳定的值来源（节点指针），供逐实例填充直接读取；
+// 仅在材质参数名集合/布局变化时重建（见 SSBOManager::appendBatch）。
+struct SSBOMaterialPlan;
+std::shared_ptr<const SSBOMaterialPlan> resolveSSBOMaterialPlan(const Material& material, const SSBOLayout& layout);
+void fillSSBOInstanceResolved(const SSBOLayout& layout, const SSBOMaterialPlan& plan, void* destination,
+                              const RenderBatch& batch, size_t index);
 
 // 诊断护栏（纯 CPU，不变量 22）：把 layout 绑定表消费的材质参数名写入 consumed。
 // SSBO 合批路径只消费绑定表字段与纹理，材质中未登记的参数会被静默丢弃；

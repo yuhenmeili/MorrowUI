@@ -21,6 +21,9 @@ BatchBreakReason BatchBuilder::getBreakReason(const RenderItem& previous, const 
     if (previous.batchKey.meshStateHash != current.batchKey.meshStateHash) {
         return BatchBreakReason::Geometry;
     }
+    if (previous.batchKey.instancedQuad != current.batchKey.instancedQuad) {
+        return BatchBreakReason::Geometry;
+    }
     return BatchBreakReason::OrderBarrier;
 }
 

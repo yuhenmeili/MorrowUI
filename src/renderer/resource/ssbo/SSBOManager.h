@@ -14,6 +14,7 @@ namespace morrow {
 
 class Material;
 class SSBOData;
+struct SSBOMaterialPlan;
 struct RenderBatch;
 
 class SSBOManager {
@@ -44,17 +45,12 @@ public:
 private:
     // ── 参数绑定护栏（ARCHITECTURE.md 不变量 22）──
     // 合并 SSBO 批只消费绑定表字段与纹理；材质中未登记的参数会被静默丢弃。
-    // 逐帧检测合并批内各材质的参数名与绑定表的差集，违规按 (layout, 参数)
+    // 按材质布局解析计划重建时检测参数名与绑定表的差集，违规按 (layout, 参数)
     // 限流输出一次 LOG_W。仅主线程（commitRenderPass）访问。
-    void validateBatchParamBindings(const std::string& shaderName, const SSBOLayout& layout, const RenderBatch& batch);
+    void validateMaterialParamBindings(const std::string& shaderName, const SSBOLayout& layout,
+                                       const Material& material, size_t batchInstances);
 
     uint32_t resolveAlignment() const;
-
-    struct ValidatedMaterial {
-        std::weak_ptr<Material> material;
-        std::string layoutName;
-        uint64_t paramNameRevision = 0;
-    };
 
     // 上传纪元：一次 renderBatches 提交内批次复用已上传数据（只重绑区间）
     uint64_t m_uploadEpoch = 0;
@@ -72,10 +68,10 @@ private:
     size_t m_maxFrameBytes = 0;
     bool m_deviceResourcesReleased = false;
 
-    std::unordered_map<const SSBOLayout*, std::unordered_set<std::string>> m_consumedPropertiesCache;
-    // 参数名集合未变、layout 未变的材质只需校验一次（见 validateBatchParamBindings）
-    std::unordered_map<const Material*, ValidatedMaterial> m_validatedMaterials;
+    // 绑定表消费集合按 layout 名称缓存（同 schema 的不同材质共享一份）
+    std::unordered_map<std::string, std::unordered_set<std::string>> m_consumedPropertiesCache;
     std::vector<std::string> m_paramNamesScratch;
+    std::vector<const SSBOMaterialPlan*> m_planScratch;
     std::unordered_set<std::string> m_warnedParamKeys;
     uint64_t m_droppedParamHits = 0;
 };

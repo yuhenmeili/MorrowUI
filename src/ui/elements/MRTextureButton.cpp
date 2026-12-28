@@ -145,8 +145,8 @@ void MRTextureButton::recalcPatch() {
         m_material->setShader("image_nine_patch");
         m_material->setSSBOLayout(std::make_shared<NinePatchImageSSBOLayout>());
     } else {
-        // 清理九宫格路径专属参数（displaySize / patch*），合并批不触发参数绑定护栏
-        m_material->removeVector("displaySize");
+        // 清理九宫格路径专属参数（patch*）；displaySize 由 texture_button 布局消费，
+        // 始终保持最新（实例化单位四边形缩放用）
         m_material->removeVector("patchMargins");
         m_material->removeVector("patchRegion");
         m_material->removeVector("patchParams");
@@ -165,13 +165,10 @@ MRTextureButton::MRTextureButton() {
     setWidgetType("MRTextureButton");
     m_material->setShader("texture_button");
     m_material->setSSBOLayout(std::make_shared<TextureButtonSSBOLayout>());
-    // 九宫格激活时尺寸直接进 displaySize（texture_button 布局不消费该参数，
-    // 激活前不写，避免合并批护栏告警）
+    m_material->setVector("displaySize", getComponent<Transform>()->getSize());
     getComponent<Transform>()->addSizeChangeListener([this]() {
-        if (patchRequested()) {
-            m_material->setVector("displaySize", getComponent<Transform>()->getSize());
-            requestRender("transformSizeChanged");
-        }
+        m_material->setVector("displaySize", getComponent<Transform>()->getSize());
+        requestRender("transformSizeChanged");
     });
 }
 } // morrow

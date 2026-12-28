@@ -28,6 +28,9 @@ public:
 
     virtual void drawVBO(HwVBO vbo, int32_t instanceCount) = 0;
 
+    /// 共享单位四边形 + 硬件实例化绘制（实例数据由实例 arena 绑定区间提供）
+    virtual void drawInstancedUnitQuad(int32_t instanceCount) = 0;
+
     //---------------------------------------------------UBO---------------------------------------------------
     virtual HwUBO createUBO() = 0;
 

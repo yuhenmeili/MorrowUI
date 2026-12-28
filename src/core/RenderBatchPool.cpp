@@ -41,6 +41,7 @@ void RenderBatchPool::release(RenderBatch&& batch) {
     batch.ssboUploadEpoch = 0;
     batch.ssboArenaOffset = 0;
     batch.ssboArenaSize = 0;
+    batch.isInstancedQuad = false;
 
     std::string key = makeKey(batch.shaderName, batch.isSSBOShader);
     m_pool[key].emplace_back(std::move(batch));
@@ -57,6 +58,7 @@ void RenderBatchPool::releaseAll(std::vector<RenderBatch>& batches) {
         batch.ssboUploadEpoch = 0;
         batch.ssboArenaOffset = 0;
         batch.ssboArenaSize = 0;
+        batch.isInstancedQuad = false;
         // 不作废 VertexArray 的网格缓存：缓存按 Mesh 唯一 ID + 内容修订号判定，
         // 池槽位轮换到不同网格组合时 needsMeshUpload 自动识别并重传；组合等价的
         // 批次（显示/隐藏只改变分组时大量存在）可继续跳过 VBO 重建。

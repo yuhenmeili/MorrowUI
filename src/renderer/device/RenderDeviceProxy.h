@@ -68,6 +68,8 @@ public:
 
     void drawVBO(HwVBO vbo, int32_t instanceCount) override;
 
+    void drawInstancedUnitQuad(int32_t instanceCount) override;
+
     //----------------------------------------------------------Texture2D------------------------------------------------
     HwTexture2D createTexture2D(ImageType imageType) override;
 

@@ -584,6 +584,18 @@ TextureButton、Bounce、DefaultColor、DefaultImage 等 layout），shader 名�
   QNX（ES 3.2 目标）均为核心 API，无回退路径；创建/重建、段等待、超时与
   绑定拒绝计数在设备析构时汇总输出（不变量 13/20）。关停阶段 2 经
   `releaseSSBOArena()`（设备存活时入队删除命令）释放 arena 缓冲与 fence。
+- 顶点源码声明 `#pragma morrow instanced_quad` 的矩形/圆角/九宫格/渐变类
+  shader 走**共享单位四边形 + 硬件实例化**：设备持有一份共享单位四边形 VAO
+  （位置在属性 0，UV 同时供属性 2/3），`glDrawElementsInstanced(instanceCount)`
+  的顶点着色器以 `gl_InstanceID` 直接索引当前 arena 绑定区间，并按实例
+  `displaySize` 还原局部坐标；网格 UV 矩形经 layout 的 `MeshUVRect` 字段进实例
+  槽，非实例化路径忽略该字段。非矩形/自定义网格、文本字形网格及其余 shader
+  继续走合并 VBO + `a_batch` 路径；批兼容键携带 `instancedQuad` 标记，两种
+  路径自动分批互不混批。
+- 实例填充（R-1）：材质按 (layout 名, 参数名集合修订号) 在材质对象上缓存解析
+  计划（指向参数值节点的稳定指针 + 字段偏移），填充循环直接读取，不再逐实例
+  做参数名构造/哈希 map 查找；参数名新增/删除或布局变化时重建计划并执行
+  参数绑定护栏（不变量 22）。
 
 所有路径必须产生一致的视觉结果。性能优化不能改变材质、变换、透明度和绘制顺序语义。
 

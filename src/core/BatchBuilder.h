@@ -17,10 +17,13 @@ class Transform;
 struct BatchCompatibilityKey {
     uint64_t materialStateHash = 0;
     uint64_t meshStateHash = 0;
+    // 共享单位四边形 + 硬件实例化路径（与合并 VBO 路径必须分开成批）
+    bool instancedQuad = false;
 
     bool operator==(const BatchCompatibilityKey& other) const {
         return materialStateHash == other.materialStateHash &&
-               meshStateHash == other.meshStateHash;
+               meshStateHash == other.meshStateHash &&
+               instancedQuad == other.instancedQuad;
     }
 };
 

@@ -5,6 +5,8 @@
 #include "morrow/base/MeshFilter.h"
 #include "Component.inl"
 #include "morrow/base/Transform.h"
+#include <algorithm>
+#include <cmath>
 
 namespace morrow {
 MeshFilter::MeshFilter() {
@@ -71,5 +73,67 @@ MeshSharedPtr MeshFilter::getMesh() const {
 
 uint64_t MeshFilter::getGeometryRevision() const {
     return m_mesh ? m_mesh->getRevision() : 0;
+}
+
+bool MeshFilter::isStandardCenteredQuad() {
+    if (!m_mesh) {
+        return false;
+    }
+    auto transform = getComponent<Transform>();
+    if (!transform) {
+        return false;
+    }
+    const Vector3 size = transform->getSize();
+    const uint64_t meshId = m_mesh->getId();
+    const uint64_t revision = m_mesh->getRevision();
+    if (m_quadCacheValid && m_quadCacheMeshId == meshId && m_quadCacheMeshRevision == revision &&
+        m_quadCacheSize.x == size.x && m_quadCacheSize.y == size.y && m_quadCacheSize.z == size.z) {
+        return m_quadCacheValue;
+    }
+
+    bool ok = size.x > 0.0f && size.y > 0.0f;
+    const auto& vertices = m_mesh->getVertices();
+    const auto& indices = m_mesh->getIndices();
+    const auto& uvs = m_mesh->getUVs();
+    if (ok && m_mesh->getDrawMode() == PrimitiveType::TRIANGLES && vertices.size() == 4 && indices.size() == 6 &&
+        uvs.size() == 4) {
+        const float halfW = size.x * 0.5f;
+        const float halfH = size.y * 0.5f;
+        const float eps = 1e-4f;
+        auto nearValue = [eps](float a, float b) { return std::fabs(a - b) <= eps * std::max(1.0f, std::fabs(b)); };
+        // 顶点顺序约定：TL, TR, BR, BL（与 Mesh::createQuad / 共享单位四边形一致）
+        const bool posOk =
+            nearValue(vertices[0].x, -halfW) && nearValue(vertices[0].y, halfH) && nearValue(vertices[0].z, 0.0f) &&
+            nearValue(vertices[1].x, halfW) && nearValue(vertices[1].y, halfH) && nearValue(vertices[1].z, 0.0f) &&
+            nearValue(vertices[2].x, halfW) && nearValue(vertices[2].y, -halfH) && nearValue(vertices[2].z, 0.0f) &&
+            nearValue(vertices[3].x, -halfW) && nearValue(vertices[3].y, -halfH) && nearValue(vertices[3].z, 0.0f);
+        bool indicesOk = true;
+        bool used[4] = {false, false, false, false};
+        for (int16_t index : indices) {
+            if (index < 0 || index >= 4) {
+                indicesOk = false;
+                break;
+            }
+            used[index] = true;
+        }
+        for (bool value : used) {
+            indicesOk = indicesOk && value;
+        }
+        const Vector2 uv0 = uvs[0];
+        const Vector2 uv2 = uvs[2];
+        const bool uvOk =
+            nearValue(uvs[1].x, uv2.x) && nearValue(uvs[1].y, uv0.y) &&
+            nearValue(uvs[3].x, uv0.x) && nearValue(uvs[3].y, uv2.y);
+        ok = posOk && indicesOk && uvOk;
+    } else {
+        ok = false;
+    }
+
+    m_quadCacheMeshId = meshId;
+    m_quadCacheMeshRevision = revision;
+    m_quadCacheSize = size;
+    m_quadCacheValid = true;
+    m_quadCacheValue = ok;
+    return ok;
 }
 } // morrow

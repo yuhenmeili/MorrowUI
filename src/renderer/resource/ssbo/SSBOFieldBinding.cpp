@@ -9,7 +9,11 @@
 #include "morrow/Material.h"
 #include "SSBOLayoutComponent.h"
 #include "ssbo/ShaderStorageBuffer.h"
+#include "ssbo/SSBOMaterialPlan.h"
+#include "MaterialInternal.h"
 #include "morrow/base/Transform.h"
+#include "morrow/base/Mesh.h"
+#include "morrow/base/MeshFilter.h"
 
 namespace morrow {
 namespace {
@@ -30,6 +34,62 @@ float evalComponentFromMaterial(const SSBOComponentSource& component, const Mate
 
 float evalComponent(const SSBOComponentSource& component, const RenderBatch& batch, size_t index) {
     return evalComponentFromMaterial(component, *batch.materials[index]);
+}
+
+void writeMeshUVRect(const RenderBatch& batch, size_t index, void* destination) {
+    float rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    if (index < batch.meshFilters.size() && batch.meshFilters[index]) {
+        const auto& mesh = batch.meshFilters[index]->getMesh();
+        if (mesh) {
+            const auto& uvs = mesh->getUVs();
+            if (uvs.size() == 4) {
+                rect[0] = uvs[0].x;
+                rect[1] = uvs[0].y;
+                rect[2] = uvs[2].x - uvs[0].x;
+                rect[3] = uvs[2].y - uvs[0].y;
+            }
+        }
+    }
+    std::memcpy(destination, rect, sizeof(rect));
+}
+
+Vector4 resolvedVector4(const VectorVariant* variant) {
+    if (!variant) {
+        return Vector4::ZERO;
+    }
+    return std::visit(
+        [](const auto& vec) {
+            const size_t count = sizeof(vec.elements) / sizeof(float);
+            return Vector4(
+                vec.elements[0],
+                count > 1 ? vec.elements[1] : 0.0f,
+                count > 2 ? vec.elements[2] : 0.0f,
+                count > 3 ? vec.elements[3] : 0.0f);
+        },
+        *variant);
+}
+
+float resolvedComponentValue(const SSBOResolvedComponent& component) {
+    switch (component.kind) {
+        case SSBOResolvedComponent::Kind::MaterialFloat:
+            return component.floatSource ? *component.floatSource : 0.0f;
+        case SSBOResolvedComponent::Kind::MaterialVectorComponent:
+            if (!component.vectorSource) {
+                return 0.0f;
+            }
+            return std::visit(
+                [&component](const auto& vec) -> float {
+                    const size_t count = sizeof(vec.elements) / sizeof(float);
+                    if (component.component < 0 || static_cast<size_t>(component.component) >= count) {
+                        return 0.0f;
+                    }
+                    return vec.elements[component.component];
+                },
+                *component.vectorSource);
+        case SSBOResolvedComponent::Kind::Constant:
+        default:
+            return component.constant;
+    }
 }
 }  // namespace
 
@@ -73,6 +133,10 @@ bool writeSSBOField(const SSBOFieldBinding& field, void* destination, const Rend
             std::memcpy(dest, components, sizeof(components));
             return true;
         }
+        case SSBOFieldKind::MeshUVRect: {
+            writeMeshUVRect(batch, index, dest);
+            return true;
+        }
         case SSBOFieldKind::Custom:
         default:
             return false;
@@ -88,6 +152,83 @@ bool fillSSBOInstance(const SSBOLayout& layout, void* destination, const RenderB
         layout.filler(destination, batch, static_cast<int>(index));
     }
     return ok;
+}
+
+std::shared_ptr<const SSBOMaterialPlan> resolveSSBOMaterialPlan(const Material& material, const SSBOLayout& layout) {
+    auto plan = std::make_shared<SSBOMaterialPlan>();
+    plan->layoutName = layout.name;
+    plan->paramNameRevision = MaterialInternal::paramNameRevision(material);
+    plan->fields.reserve(layout.fields.size());
+
+    for (const auto& field : layout.fields) {
+        SSBOResolvedField resolved;
+        resolved.kind = field.kind;
+        resolved.offset = field.offset;
+        resolved.type = field.type;
+        if (field.kind == SSBOFieldKind::MaterialVector) {
+            resolved.vectorSource = MaterialInternal::findVector(material, field.materialProperty);
+        } else if (field.kind == SSBOFieldKind::PackedVector4) {
+            for (size_t i = 0; i < 4; ++i) {
+                const auto& source = field.components[i];
+                auto& component = resolved.components[i];
+                switch (source.source) {
+                    case SSBOValueSource::MaterialFloat:
+                        component.kind = SSBOResolvedComponent::Kind::MaterialFloat;
+                        component.floatSource = MaterialInternal::findFloat(material, source.materialProperty);
+                        break;
+                    case SSBOValueSource::MaterialVectorComponent:
+                        component.kind = SSBOResolvedComponent::Kind::MaterialVectorComponent;
+                        component.vectorSource = MaterialInternal::findVector(material, source.materialProperty);
+                        component.component = source.sourceComponent;
+                        break;
+                    case SSBOValueSource::ConstantFloat:
+                    default:
+                        component.kind = SSBOResolvedComponent::Kind::Constant;
+                        component.constant = source.constant;
+                        break;
+                }
+            }
+        }
+        plan->fields.push_back(resolved);
+    }
+    return plan;
+}
+
+void fillSSBOInstanceResolved(const SSBOLayout& layout, const SSBOMaterialPlan& plan, void* destination,
+                              const RenderBatch& batch, size_t index) {
+    auto* base = static_cast<uint8_t*>(destination);
+    for (const auto& field : plan.fields) {
+        auto* dest = base + field.offset;
+        switch (field.kind) {
+            case SSBOFieldKind::WorldMatrix: {
+                const Matrix4& world = batch.transforms[index]->getWorldMatrix();
+                std::memcpy(dest, world.elements, sizeof(Matrix4));
+                break;
+            }
+            case SSBOFieldKind::MaterialVector: {
+                const Vector4 value = resolvedVector4(field.vectorSource);
+                std::memcpy(dest, value.elements, shaderDataTypeSize(field.type));
+                break;
+            }
+            case SSBOFieldKind::PackedVector4: {
+                float components[4];
+                for (size_t i = 0; i < 4; ++i) {
+                    components[i] = resolvedComponentValue(field.components[i]);
+                }
+                std::memcpy(dest, components, sizeof(components));
+                break;
+            }
+            case SSBOFieldKind::MeshUVRect:
+                writeMeshUVRect(batch, index, dest);
+                break;
+            case SSBOFieldKind::Custom:
+            default:
+                break;
+        }
+    }
+    if (layout.filler) {
+        layout.filler(destination, batch, static_cast<int>(index));
+    }
 }
 
 void packSSBOLayoutUniforms(Material& material) {
@@ -112,6 +253,9 @@ void packSSBOLayoutUniforms(Material& material) {
                 material.setVector(field.shaderField, value);
                 break;
             }
+            case SSBOFieldKind::MeshUVRect:
+                // 网格 UV 矩形由 mesh 决定，标准路径不写统一槽位 uniform
+                continue;
             case SSBOFieldKind::Custom:
             default:
                 break;

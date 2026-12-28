@@ -18,6 +18,7 @@
 #include "Scene3DUBO.h"
 #include "MaterialUtil.h"
 #include "ssbo/SSBOLayoutComponent.h"
+#include "ssbo/SSBOMaterialPlan.h"
 
 namespace morrow {
 
@@ -25,10 +26,12 @@ namespace morrow {
 struct Material::GpuState {
     HwGPUProgram shader{0};
     HwGPUProgram batchShader{0};
+    HwGPUProgram quadBatchShader{0};
     GraphicsPipelineState pipelineState;
     HwUBO scene3DMaterialUbo{0};
     Scene3DMaterialUBO scene3DMaterialData{};
     bool scene3DMaterialDirty = true;
+    std::shared_ptr<const SSBOMaterialPlan> ssboPlan;
 };
 
 Material::~Material() {
@@ -36,6 +39,7 @@ Material::~Material() {
     // 共享），删除统一经资源域出口（方案 A）。
     GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
     GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
+    GPUResourceDomain::current().deleteGPUProgram(m_gpuState->quadBatchShader);
     GPUResourceDomain::current().deleteUBO(m_gpuState->scene3DMaterialUbo);
 }
 
@@ -287,15 +291,17 @@ void Material::setShader(const std::string& shaderName) {
     if (m_shaderName != shaderName) {
         m_shaderName = shaderName;
         loadShader();
-        // 换名后源码已变：作废两个已编译程序，下次 apply / applyBatch 按新源码
+        // 换名后源码已变：作废已编译程序，下次 apply / applyBatch 按新源码
         // 重建。此前只重载源码不重建，绘制过的材质会一直用旧 program（运行期
         // 换 shader 的现有路径：MRImage::setTexture 的纹理类型切换）。
         // 删除经 GPUResourceDomain 出口（不变量 23）；命令 FIFO 保证删除晚于
         // 旧 program 的全部使用命令，重建后新句柄不与在飞命令冲突。
         GPUResourceDomain::current().deleteGPUProgram(m_gpuState->shader);
         GPUResourceDomain::current().deleteGPUProgram(m_gpuState->batchShader);
+        GPUResourceDomain::current().deleteGPUProgram(m_gpuState->quadBatchShader);
         m_gpuState->shader = HwGPUProgram{};
         m_gpuState->batchShader = HwGPUProgram{};
+        m_gpuState->quadBatchShader = HwGPUProgram{};
         ++m_batchCompatibilityRevision;
         ++m_uniformRevision;
     }
@@ -313,8 +319,36 @@ HwGPUProgram MaterialInternal::batchShader(const Material& material) {
     return material.m_gpuState->batchShader;
 }
 
+HwGPUProgram MaterialInternal::instancedQuadBatchShader(const Material& material) {
+    return material.m_gpuState->quadBatchShader;
+}
+
+bool MaterialInternal::supportsInstancedQuad(const Material& material) {
+    return material.m_supportsInstancedQuad;
+}
+
 uint64_t MaterialInternal::paramNameRevision(const Material& material) {
     return material.m_paramNameRevision;
+}
+
+const SSBOMaterialPlan* MaterialInternal::ssboPlan(const Material& material) {
+    return material.m_gpuState->ssboPlan.get();
+}
+
+void MaterialInternal::setSSBOPlan(Material& material, std::shared_ptr<const SSBOMaterialPlan> plan) {
+    material.m_gpuState->ssboPlan = std::move(plan);
+}
+
+const float* MaterialInternal::findFloat(const Material& material, std::string_view name) {
+    const std::string key = material.m_attributePrefix + std::string(name);
+    auto it = material.m_floatMap.find(key);
+    return it == material.m_floatMap.end() ? nullptr : &it->second;
+}
+
+const VectorVariant* MaterialInternal::findVector(const Material& material, std::string_view name) {
+    const std::string key = material.m_attributePrefix + std::string(name);
+    auto it = material.m_vectorMap.find(key);
+    return it == material.m_vectorMap.end() ? nullptr : &it->second;
 }
 
 void Material::setBlendEnabled(bool enabled) {
@@ -464,21 +498,27 @@ void Material::apply() {
 }
 
 void Material::applyBatch() {
-    if (!m_gpuState->batchShader.isValid()) {
-        m_gpuState->batchShader = MaterialInternal::buildShader(*this, true);
+    MaterialInternal::applyBatch(*this, false);
+}
+
+void MaterialInternal::applyBatch(Material& material, bool instancedQuad) {
+    auto& gpu = *material.m_gpuState;
+    HwGPUProgram& shaderSlot = instancedQuad ? gpu.quadBatchShader : gpu.batchShader;
+    if (!shaderSlot.isValid()) {
+        shaderSlot = MaterialInternal::buildShader(material, true, instancedQuad);
     }
-    const HwGPUProgram targetShader = m_gpuState->batchShader;
+    const HwGPUProgram targetShader = shaderSlot;
     if (!targetShader.isValid()) {
         LOG_E("shader is missing");
         return;
     }
 
-    m_gpuState->pipelineState.program = targetShader;
-    RENDERINGTHREAD->bindPipelineState(m_gpuState->pipelineState);
+    gpu.pipelineState.program = targetShader;
+    RENDERINGTHREAD->bindPipelineState(gpu.pipelineState);
 
     // 应用纹理
     int textureIndex = 0;
-    for (const auto& pair : m_textureMap) {
+    for (const auto& pair : material.m_textureMap) {
         auto texture = pair.second;
         texture->render(nullptr);
         texture->bindTexture(textureIndex);
@@ -680,6 +720,7 @@ bool loadShaderChunk(const std::string& fileName, std::string& source) {
 }  // namespace
 
 void Material::loadShader() {
+    m_supportsInstancedQuad = false;
     const std::string vertexShaderName = m_shaderName + ".vert";
     const std::string fragmentShaderName = m_shaderName + ".frag";
 
@@ -715,10 +756,13 @@ void Material::loadShader() {
         LOG_E("Failed to resolve includes for shader '{}': {}", m_shaderName, includeError);
         m_vertexShaderResource.clear();
         m_fragmentShaderResource.clear();
+        m_supportsInstancedQuad = false;
+        return;
     }
+    m_supportsInstancedQuad = m_vertexShaderResource.find("#pragma morrow instanced_quad") != std::string::npos;
 }
 
-HwGPUProgram MaterialInternal::buildShader(Material& material, bool enableSSBO) {
+HwGPUProgram MaterialInternal::buildShader(Material& material, bool enableSSBO, bool instancedQuad) {
     const std::string vertexSource = MaterialUtil::normalizeShaderVersion(material.m_vertexShaderResource);
     const std::string fragmentSource = MaterialUtil::normalizeShaderVersion(material.m_fragmentShaderResource);
     std::string vertexHead;
@@ -728,6 +772,9 @@ HwGPUProgram MaterialInternal::buildShader(Material& material, bool enableSSBO) 
     if (enableSSBO) {
         vertexHead += "#define ENABLE_SSBO\n";
         fragmentHead += "#define ENABLE_SSBO\n";
+    }
+    if (instancedQuad) {
+        vertexHead += "#define MORROW_INSTANCED_QUAD\n";
     }
     // 业务宏对两个变体一致注入，避免 SSBO/非 SSBO 路径行为分叉
     for (const auto& define : material.m_defines) {

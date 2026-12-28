@@ -211,6 +211,7 @@ BatchCompatibilityKey BatchManager::createBatchKey(const std::shared_ptr<Materia
     key.materialStateHash = material->getBatchCompatibilityHash();
     if (meshFilter && meshFilter->getMesh()) {
         key.meshStateHash = meshFilter->getMesh()->getBatchCompatibilityHash();
+        key.instancedQuad = MaterialInternal::supportsInstancedQuad(*material) && meshFilter->isStandardCenteredQuad();
     }
     return key;
 }
@@ -251,6 +252,7 @@ void BatchManager::buildFromItems(const std::vector<RenderItem>& items, BatchSta
         // 分段归属标记：canBatch 保证组内 displayLayer 一致，取组首项即可
         newBatch.displayLayer = firstItem.displayLayer;
         newBatch.isUnderlay = underlay;
+        newBatch.isInstancedQuad = firstItem.batchKey.instancedQuad;
 
         for (const uint32_t itemIndex : group.itemIndices) {
             const auto& item = items[itemIndex];
@@ -286,6 +288,13 @@ void BatchManager::renderSSBOBatch(std::shared_ptr<FrameState> frameState, Rende
     ssboManager->bindBatch(batch);
 
     auto material = batch.materials[0];
+    if (batch.isInstancedQuad) {
+        MaterialInternal::applyBatch(*material, true);
+        m_ubo->bind(MaterialInternal::instancedQuadBatchShader(*material));
+        RENDERINGTHREAD->drawInstancedUnitQuad(static_cast<int32_t>(batch.materials.size()));
+        ++frameState->drawCallCount;
+        return;
+    }
     material->applyBatch();
     batch.vertexArray->updateFromMeshes(frameState, MaterialInternal::batchShader(*material), batch.meshFilters);
 

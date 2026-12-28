@@ -14,8 +14,12 @@
 
 #include "morrow/Material.h"
 #include "ResourceHandle.h"
+#include <memory>
+#include <string_view>
 
 namespace morrow {
+
+struct SSBOMaterialPlan;
 
 struct MaterialInternal {
     /// 当前 shader 的 program 句柄（未构建时返回无效句柄）
@@ -25,10 +29,28 @@ struct MaterialInternal {
     static HwGPUProgram batchShader(const Material& material);
 
     /// 构建（或复用）program；enableSSBO 对应批路径变体
-    static HwGPUProgram buildShader(Material& material, bool enableSSBO = false);
+    static HwGPUProgram buildShader(Material& material, bool enableSSBO = false, bool instancedQuad = false);
+
+    /// 实例化四边形批路径的 program 句柄（未构建时返回无效句柄）
+    static HwGPUProgram instancedQuadBatchShader(const Material& material);
+
+    /// 以指定批路径应用材质（program + 管线状态 + 纹理）；instancedQuad 选择
+    /// ENABLE_SSBO + MORROW_INSTANCED_QUAD 变体
+    static void applyBatch(Material& material, bool instancedQuad);
+
+    /// 顶点 shader 是否声明 `#pragma morrow instanced_quad`（可走共享单位四边形）
+    static bool supportsInstancedQuad(const Material& material);
 
     /// 材质参数名字集合修订号（仅在参数名新增/删除时递增，值变化不变）
     static uint64_t paramNameRevision(const Material& material);
+
+    /// SSBO 填充计划（按布局/参数名修订缓存于材质）
+    static const SSBOMaterialPlan* ssboPlan(const Material& material);
+    static void setSSBOPlan(Material& material, std::shared_ptr<const SSBOMaterialPlan> plan);
+
+    /// 参数值节点稳定地址（不存在返回 nullptr；仅参数名集合变化前有效）
+    static const float* findFloat(const Material& material, std::string_view name);
+    static const VectorVariant* findVector(const Material& material, std::string_view name);
 };
 
 } // namespace morrow

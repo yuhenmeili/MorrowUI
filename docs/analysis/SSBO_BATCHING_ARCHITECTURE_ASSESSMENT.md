@@ -3,7 +3,7 @@
 > 评估对象：MorrowUI 当前 SSBO 合批路径（`ARCHITECTURE.md` 第 7 节 + `src/core/`、`src/renderer/resource/ssbo/`、`src/renderer/device/`）。
 > 评估场景：车载 HMI——3D GUI 与 2D 控件按需显示/隐藏、状态频繁变化、元素集合每帧可能变化（动态合批），不是以静态界面为主。
 > 性质：现状分析、引擎对标与候选方向；候选方向后续按 `docs/README.md` 维护约定进入 `road_map/`。
-> 实施状态：§5.1 的 P0-1 / P0-2 / P0-3 与 §5.2 的 P1 已于 2026-12-28 实施（记录见 §5.1 末、§5.2 末）。
+> 实施状态：§5.1 的 P0-1 / P0-2 / P0-3 与 §5.2 的 P1 已于 2026-12-28 实施（记录见 §5.1 末、§5.2 末）；§5.3 第 2、4 条已实施，第 1、3 条经决策不做。
 > 相关文档：[GODOT_CANVAS_BATCHING_COMPARISON.md](GODOT_CANVAS_BATCHING_COMPARISON.md)（Godot 4.8 逐项对标，含 B2/B4/B5 建议）、[PERFORMANCE_OPTIMIZATION_ROADMAP.md](../road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md)（R-1 SSBO 填充去字符串查找）、[DUAL_DISPLAY_FEASIBILITY.md](../design/DUAL_DISPLAY_FEASIBILITY.md) §9.1（批次池归还时使 VBO 缓存失效的来历）。
 >
 > 说明：§2–§3 是 P0/P1 实施前的现状核实与评估基线（记录“为什么改”）；当前实现以 `ARCHITECTURE.md` §7.6 与 §5 实施记录为准。
@@ -236,10 +236,16 @@ Window → BatchManager（每窗口一个）
 
 这些不是“SSBO 合批是否合理”的必答题，而是动态 HMI 场景把 P0/P1 做完后继续降本的候选，优先级取决于目标板 profiling：
 
-1. **片元不读 SSBO（低风险、可先试）**：顶点阶段已读 `instances[batchID]` 的 `model`；再把片元需要的 `color0/color1/geomAttr/stateAttr/extraAttr` 也在顶点阶段读出，用 `flat out` varying 传给片元（颜色/alpha/状态），片元 accessor 改读 varying。代价是 4~5 个 `flat` varying（16~20 个分量），GLES3 最低片元输入分量 60，现有 shader 加 pos/uv 仍在预算内，但需逐 shader 核对并保留标准路径分支。收益：片元不再做动态索引 SSBO 读取，TBDR 上通常明显；风险：varying 数量、驱动对不同 `flat` 类型兼容。放在 P1 后以 GPU 时间线实测决定。
+1. **片元不读 SSBO（不做）**：顶点阶段已读 `instances[batchID]` 的 `model`；再把片元需要的 `color0/color1/geomAttr/stateAttr/extraAttr` 也在顶点阶段读出，用 `flat out` varying 传给片元（颜色/alpha/状态），片元 accessor 改读 varying。代价是 4~5 个 `flat` varying（16~20 个分量），GLES3 最低片元输入分量 60，现有 shader 加 pos/uv 仍在预算内，但需逐 shader 核对并保留标准路径分支。收益：片元不再做动态索引 SSBO 读取，TBDR 上通常明显；风险：varying 数量、驱动对不同 `flat` 类型兼容。放在 P1 后以 GPU 时间线实测决定。**本次决策：不做。**
 2. **共享单位四边形 + 硬件实例化（对应 Godot B4 / 合并 VBO 的替代路径）**：对矩形/圆角/九宫格/渐变类控件，用固定 4 顶点 + 6 索引的共享网格，`glDrawElementsInstanced(count=N)`，顶点着色器用 `gl_InstanceID` 直接索引 SSBO（或实例属性），实例数据带 rect/uv/圆角/margin。UI 几何不再每批拼接 VBO，show/hide 只改变实例流；与 P1 arena 天然契合（`gl_InstanceID` 是批内相对索引，正好对应绑定区间内的 `instances[]`）。文本可进一步走字形级实例（B5），只对动态文本收益明显，需测量实例数膨胀与静态首帧成本。此项改动大，需先量出 P0 修复后 VBO 重建仍占 CPU 的比例。
-3. **实例布局压缩（低优先级）**：2D UI 的 `model` 可压缩为 2×3 仿射（24B 替代 64B，Godot 即如此），144B → 约 104B；但需要第二套 layout/字段与 shader 宏，且 3D GUI（透视/任意旋转矩阵）不能直接用仿射，收益仅在带宽/填充受限时可见。先用目标板测量再定，不建议与 P1 混做。
+3. **实例布局压缩（不做）**：2D UI 的 `model` 可压缩为 2×3 仿射（24B 替代 64B，Godot 即如此），144B → 约 104B；但需要第二套 layout/字段与 shader 宏，且 3D GUI（透视/任意旋转矩阵）不能直接用仿射，收益仅在带宽/填充受限时可见。先用目标板测量再定，不建议与 P1 混做。**本次决策：不做。**
 4. **R-1（已立项）**：`fillSSBOInstance` 的字符串查表槽位化。与 P1 的“一次上传”叠加后，CPU 侧每帧成本从“每批逐字段 map + 每批 staging”收敛为“每帧连续写入 + 一次 memcpy”；这是动态场景 CPU 帧时间的主要可优化面。
+
+**实施记录（2026-12-28，第 2、4 条；第 1、3 条不做）**：
+
+- **第 2 条（共享单位四边形 + 硬件实例化）**：顶点 shader 以 `#pragma morrow instanced_quad` 标记矩形/圆角/九宫格/渐变类 shader（default_color、image_normal、image_oes、image_text_debug、image_nine_patch、button、progress_bar、gradient、check_mark、eye_icon、texture_button）。`GLRenderDevice` 持有共享单位四边形 VAO/VBO/EBO（位置属性 0，UV 同时供属性 2/3），新增 `drawInstancedUnitQuad`（经 Proxy 命令到 GL 线程 `glDrawElementsInstanced`）；实例化变体由 `MaterialInternal::buildShader(..., instancedQuad=true)` 加 `MORROW_INSTANCED_QUAD` 编译，顶点阶段用 `gl_InstanceID` 直接索引 arena 绑定区间、按 `displaySize` 还原局部坐标，`instanceQuadPosition/instanceQuadTexCoord` 公共帮助函数保持非实例化路径原样。`BatchCompatibilityKey` 增加 `instancedQuad` 字段，`MeshFilter::isStandardCenteredQuad()` 校验 mesh 是与 Transform 尺寸匹配的居中矩形（4 顶点/6 索引/矩形 UV，按 mesh 修订号与尺寸缓存）；不满足（如 `borderWidth>0` 的普通按钮、自定义网格、文本字形）自动回退合并 VBO + `a_batch` 路径。layout 增加 `MeshUVRect` 字段来源，Image/Button/ProgressBar/TextureButton 布局把网格 UV 矩形写入 `stateAttr`/`extraAttr`；TextureButton 布局的 `geomAttr` 改为 displayGeomSlot 并保持 `displaySize` 常驻材质。
+- **第 4 条（R-1 去字符串查找）**：新增内部 `SSBOMaterialPlan`（字段偏移 + 指向 Material 参数节点的稳定指针），Material 的 GpuState 缓存 plan；`SSBOManager::appendBatch` 按 `(layout 名, paramNameRevision)` 判定失效/重建，重建时执行参数绑定护栏，填充阶段走 `fillSSBOInstanceResolved` 直接读指针，不再逐实例构造字符串或查 `unordered_map`；`m_consumedPropertiesCache` 改按 layout 名共享。plan 随 Material 生命周期释放，无额外全局 map/清理。
+- **验证**：全量构建与 M1/M3 门禁通过；`DebugDemo --frames 5 --report-json`（单线程与 `--multithread`）与 `BackblurDemo --report-json --frames 5`、`BackblurDemo --avm-layout --report-json --frames 5` 断言通过；实例化路径计数（如 DebugDemo 5 帧 5 次、AVM 5 帧 25 次）与截图渲染正确；ControlsDemo/RangeControlsDemo 冒烟无 shader 错误。
 
 ### 5.4 明确不建议
 

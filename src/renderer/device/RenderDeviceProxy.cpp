@@ -59,6 +59,7 @@ enum CommandType {
     Cmd_UpdateVBO,
     Cmd_DeleteVBO,
     Cmd_DrawVBO,
+    Cmd_DrawInstancedUnitQuad,
     Cmd_SetGPUProgramAsInt,
     Cmd_SetGPUProgramAsFloat,
     Cmd_SetGPUProgramAsVec2,
@@ -166,6 +167,10 @@ struct DeleteUBOPayload {
 
 struct DrawVBOPayload {
     HwVBO vbo{0};
+    int32_t instanceCount = 0;
+};
+
+struct DrawInstancedUnitQuadPayload {
     int32_t instanceCount = 0;
 };
 
@@ -763,6 +768,15 @@ void RenderDeviceProxy::drawVBO(HwVBO vbo, int32_t instanceCount) {
     }
     auto* pl = CMD_BUF.push<DrawVBOPayload>(Cmd_DrawVBO);
     pl->vbo = vbo;
+    pl->instanceCount = instanceCount;
+}
+
+void RenderDeviceProxy::drawInstancedUnitQuad(int32_t instanceCount) {
+    if (!m_threaded) {
+        m_realDevice->drawInstancedUnitQuad(instanceCount);
+        return;
+    }
+    auto* pl = CMD_BUF.push<DrawInstancedUnitQuadPayload>(Cmd_DrawInstancedUnitQuad);
     pl->instanceCount = instanceCount;
 }
 
@@ -1425,6 +1439,11 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                 auto* pl = static_cast<DrawVBOPayload*>(p);
                 if (pl->vbo.isValid())
                     m_realDevice->drawVBO(pl->vbo, pl->instanceCount);
+                break;
+            }
+            case Cmd_DrawInstancedUnitQuad: {
+                auto* pl = static_cast<DrawInstancedUnitQuadPayload*>(p);
+                m_realDevice->drawInstancedUnitQuad(pl->instanceCount);
                 break;
             }
             case Cmd_SetGPUProgramAsInt: {

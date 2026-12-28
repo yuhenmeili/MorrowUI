@@ -203,6 +203,8 @@ private:
     // 参数“名字集合”修订号：仅在参数名新增/删除时递增（参数值变化不递增）。
     // 供 SSBO 参数绑定护栏按修订跳过重复扫描（MaterialInternal::paramNameRevision）。
     uint64_t m_paramNameRevision = 1;
+    // 顶点 shader 声明 `#pragma morrow instanced_quad`：支持共享单位四边形实例化路径
+    bool m_supportsInstancedQuad = false;
     float m_boundsMargin = 0.0f;
     mutable uint64_t m_cachedBatchCompatibilityRevision = 0;
     mutable uint64_t m_cachedBatchCompatibilityHash = 0;

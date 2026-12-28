@@ -16,6 +16,7 @@
 #include "morrow/Material.h"
 #include "morrow/utils/Log.h"
 #include "ssbo/SSBOFieldBinding.h"
+#include "ssbo/SSBOMaterialPlan.h"
 
 namespace morrow {
 
@@ -63,8 +64,6 @@ bool SSBOManager::appendBatch(RenderBatch& batch) {
         return false;
     }
 
-    validateBatchParamBindings(batch.shaderName, *layout, batch);
-
     const size_t elementSize = layout->elementSize;
     if (elementSize == 0 || batchSize > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) / elementSize) {
         LOG_E("SSBO arena batch too large for shader '{}': instances={}, elementSize={}", batch.shaderName, batchSize, elementSize);
@@ -89,6 +88,29 @@ bool SSBOManager::appendBatch(RenderBatch& batch) {
         m_staging = pool ? pool->acquire() : std::make_shared<SSBOData>();
     }
 
+    // R-1：每个材质按 (layout, 参数名集合修订) 缓存解析计划，重建时才做
+    // 名字→节点指针解析与参数绑定护栏；填充阶段直接读稳定节点指针。
+    const bool validateParams = batchSize > 1 && !layout->fields.empty();
+    m_planScratch.clear();
+    m_planScratch.reserve(batchSize);
+    for (const auto& material : batch.materials) {
+        if (!material) {
+            LOG_E("SSBO batch '{}' contains null material", batch.shaderName);
+            return false;
+        }
+        const uint64_t paramNameRevision = MaterialInternal::paramNameRevision(*material);
+        const SSBOMaterialPlan* plan = MaterialInternal::ssboPlan(*material);
+        if (!plan || plan->layoutName != layout->name || plan->paramNameRevision != paramNameRevision) {
+            auto newPlan = resolveSSBOMaterialPlan(*material, *layout);
+            MaterialInternal::setSSBOPlan(*material, newPlan);
+            plan = newPlan.get();
+            if (validateParams) {
+                validateMaterialParamBindings(batch.shaderName, *layout, *material, batchSize);
+            }
+        }
+        m_planScratch.push_back(plan);
+    }
+
     const uint32_t offset = static_cast<uint32_t>(alignedOffset);
     const uint32_t required = static_cast<uint32_t>(endOffset);
     // 只扩不缩：池化 SSBOData 可能保留更大容量，避免逐批 resize 反复收缩/补零。
@@ -97,7 +119,7 @@ bool SSBOManager::appendBatch(RenderBatch& batch) {
     }
     auto* base = static_cast<uint8_t*>(m_staging->data.data());
     for (size_t i = 0; i < batchSize; ++i) {
-        fillSSBOInstance(*layout, base + offset + i * elementSize, batch, i);
+        fillSSBOInstanceResolved(*layout, *m_planScratch[i], base + offset + i * elementSize, batch, i);
     }
 
     m_cursor = required;
@@ -165,65 +187,32 @@ void SSBOManager::releaseResources() {
     }
 }
 
-void SSBOManager::validateBatchParamBindings(const std::string& shaderName, const SSBOLayout& layout, const RenderBatch& batch) {
-    if (batch.materials.size() <= 1 || layout.fields.empty()) {
-        return;
-    }
-
-    auto cached = m_consumedPropertiesCache.find(&layout);
+void SSBOManager::validateMaterialParamBindings(const std::string& shaderName, const SSBOLayout& layout,
+                                                const Material& material, size_t batchInstances) {
+    auto cached = m_consumedPropertiesCache.find(layout.name);
     if (cached == m_consumedPropertiesCache.end()) {
-        cached = m_consumedPropertiesCache.emplace(&layout, std::unordered_set<std::string>()).first;
+        cached = m_consumedPropertiesCache.emplace(layout.name, std::unordered_set<std::string>()).first;
         collectLayoutConsumedProperties(layout, cached->second);
     }
     const std::unordered_set<std::string>& consumed = cached->second;
 
-    // 受限回收：已销毁材质的校验记录在超过阈值时清理，避免长期驻留。
-    if (m_validatedMaterials.size() > 512) {
-        for (auto it = m_validatedMaterials.begin(); it != m_validatedMaterials.end();) {
-            if (it->second.material.expired()) {
-                it = m_validatedMaterials.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
-
-    for (const auto& material : batch.materials) {
-        if (!material) {
+    // 护栏只需要在“该材质已登记的参数名集合变化”或“按不同 layout 校验”时
+    // 重新扫描（调用方在解析计划重建时进入；值变化不改变参数名集合）。
+    m_paramNamesScratch.clear();
+    material.collectParamNames(m_paramNamesScratch);
+    for (const auto& name : m_paramNamesScratch) {
+        if (consumed.find(name) != consumed.end()) {
             continue;
         }
-        // 护栏只需要在“该材质已登记的参数名集合变化”或“按不同 layout 校验”时
-        // 重新扫描。参数值变化（颜色/进度等常态动画）不改变参数名集合，不应
-        // 每帧重复构造字符串；材质对象以 weak_ptr 核实身份，防堆地址复用。
-        const uint64_t paramNameRevision = MaterialInternal::paramNameRevision(*material);
-        auto validated = m_validatedMaterials.find(material.get());
-        if (validated != m_validatedMaterials.end() &&
-            validated->second.material.lock().get() == material.get() &&
-            validated->second.layoutName == layout.name &&
-            validated->second.paramNameRevision == paramNameRevision) {
-            continue;
-        }
-        auto& record = m_validatedMaterials[material.get()];
-        record.material = material;
-        record.layoutName = layout.name;
-        record.paramNameRevision = paramNameRevision;
-
-        m_paramNamesScratch.clear();
-        material->collectParamNames(m_paramNamesScratch);
-        for (const auto& name : m_paramNamesScratch) {
-            if (consumed.find(name) != consumed.end()) {
-                continue;
-            }
-            ++m_droppedParamHits;
-            std::string key = layout.name;
-            key += '|';
-            key += name;
-            if (m_warnedParamKeys.insert(std::move(key)).second) {
-                LOG_W("SSBO batch '{}' ({} instances): material param '{}' is not bound by layout '{}' "
-                      "and is silently dropped in the merged SSBO path; route it through an SSBO slot "
-                      "(ARCHITECTURE.md invariant 22)",
-                      shaderName, batch.materials.size(), name, layout.name);
-            }
+        ++m_droppedParamHits;
+        std::string key = layout.name;
+        key += '|';
+        key += name;
+        if (m_warnedParamKeys.insert(std::move(key)).second) {
+            LOG_W("SSBO batch '{}' ({} instances): material param '{}' is not bound by layout '{}' "
+                  "and is silently dropped in the merged SSBO path; route it through an SSBO slot "
+                  "(ARCHITECTURE.md invariant 22)",
+                  shaderName, batchInstances, name, layout.name);
         }
     }
 }

@@ -68,6 +68,9 @@ public:
 
     void drawVBO(HwVBO vbo, int32_t instanceCount);
 
+    /// 共享单位四边形 + glDrawElementsInstanced（顶点属性固定位置 0/2/3）
+    void drawInstancedUnitQuad(int32_t instanceCount);
+
     //------------------------------------------------------Texture2D------------------------------------------------------
     HwTexture2D createTexture2DSync();
 
@@ -261,12 +264,16 @@ private:
 
     // ── 实例 arena：持久映射环形分段（仅 GL 线程访问）──
     void ensureSSBOArenaStorage(size_t size);
+    void ensureUnitQuad();
 
     /// 单段 fence 等待上限：稳态下该段 3 帧前写入、早已 signal，立即返回；
     /// 只有渲染线程领先 GPU 超过 2 帧时才会短暂阻塞。
     static constexpr uint64_t kSSBOSectionWaitTimeoutNs = 50ULL * 1000 * 1000;
 
     GlSSBO m_instanceArena;
+    GLuint m_unitQuadVao = 0;
+    GLuint m_unitQuadVbo = 0;
+    GLuint m_unitQuadEbo = 0;
     uint32_t m_ssboArenaSection = 0;
     GLint m_ssboOffsetAlignment = 0;
     bool m_ssboOffsetAlignmentKnown = false;
@@ -276,6 +283,7 @@ private:
     uint64_t m_ssboPersistentCreateCount = 0;
     uint64_t m_ssboPersistentRecreateCount = 0;
     uint64_t m_ssboArenaSubmissionCount = 0;
+    uint64_t m_instancedQuadDrawCount = 0;
     uint64_t m_ssboSectionWaitCount = 0;
     uint64_t m_ssboSectionWaitTimeoutCount = 0;
     uint64_t m_ssboArenaBindRejectCount = 0;

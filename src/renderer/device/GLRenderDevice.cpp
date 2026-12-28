@@ -37,10 +37,11 @@ GLRenderDevice::GLRenderDevice(PlatformSharedPtr platform, const RenderDeviceOpt
 GLRenderDevice::~GLRenderDevice() {
     // 固定容量设施诊断汇总（不变量 13/20）
     if (m_ssboPersistentCreateCount > 0 || m_ssboPersistentRecreateCount > 0) {
-        LOG_I("SSBO arena summary: created={} recreated={} sectionBytes={} submissions={} sectionWaits={} waitTimeouts={} bindRejects={}",
+        LOG_I("SSBO arena summary: created={} recreated={} sectionBytes={} submissions={} sectionWaits={} waitTimeouts={} bindRejects={} instancedQuadDraws={}",
               m_ssboPersistentCreateCount, m_ssboPersistentRecreateCount,
               m_ssboArenaMaxSectionBytes, m_ssboArenaSubmissionCount,
-              m_ssboSectionWaitCount, m_ssboSectionWaitTimeoutCount, m_ssboArenaBindRejectCount);
+              m_ssboSectionWaitCount, m_ssboSectionWaitTimeoutCount, m_ssboArenaBindRejectCount,
+              m_instancedQuadDrawCount);
     }
 }
 
@@ -293,6 +294,51 @@ void GLRenderDevice::drawVBO(HwVBO vbo, int32_t instanceCount) {
             glDrawElements(glVbo->drawMode, glVbo->indicesCount, GL_UNSIGNED_INT, (void*)0);
         }
     }
+}
+
+void GLRenderDevice::ensureUnitQuad() {
+    if (m_unitQuadVao != 0) {
+        return;
+    }
+    // 位置在 [0]（[-0.5,0.5]），UV 同时绑定到 [2]/[3]（覆盖各 shader 的
+    // a_texCoord 属性位置；a_color 在实例化路径不参与着色）。
+    const float vertices[] = {
+        -0.5f,  0.5f, 0.0f,  0.5f,  0.5f, 0.0f,
+         0.5f, -0.5f, 0.0f, -0.5f, -0.5f, 0.0f,
+         0.0f,  0.0f,        1.0f,  0.0f,
+         1.0f,  1.0f,        0.0f,  1.0f,
+    };
+    const uint32_t indices[] = {0, 1, 2, 2, 3, 0};
+    glGenVertexArrays(1, &m_unitQuadVao);
+    glGenBuffers(1, &m_unitQuadVbo);
+    glGenBuffers(1, &m_unitQuadEbo);
+    glBindVertexArray(m_unitQuadVao);
+    glBindBuffer(GL_ARRAY_BUFFER, m_unitQuadVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_unitQuadEbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+    const GLsizeiptr uvOffset = static_cast<GLsizeiptr>(12 * sizeof(float));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, static_cast<const void*>(nullptr));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, reinterpret_cast<const void*>(uvOffset));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, 0, reinterpret_cast<const void*>(uvOffset));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void GLRenderDevice::drawInstancedUnitQuad(int32_t instanceCount) {
+    if (instanceCount <= 0) {
+        return;
+    }
+    ensureUnitQuad();
+    if (m_unitQuadVao == 0) {
+        return;
+    }
+    glBindVertexArray(m_unitQuadVao);
+    glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr, instanceCount);
+    ++m_instancedQuadDrawCount;
 }
 
 HwTexture2D GLRenderDevice::createTexture2DSync() {
@@ -1043,6 +1089,18 @@ void GLRenderDevice::releaseSSBOArena() {
     arena.lastUploadedSection = 0xFFFFFFFFu;
     arena.bindingValidated = false;
     m_ssboArenaSection = 0;
+    if (m_unitQuadEbo != 0) {
+        glDeleteBuffers(1, &m_unitQuadEbo);
+        m_unitQuadEbo = 0;
+    }
+    if (m_unitQuadVbo != 0) {
+        glDeleteBuffers(1, &m_unitQuadVbo);
+        m_unitQuadVbo = 0;
+    }
+    if (m_unitQuadVao != 0) {
+        glDeleteVertexArrays(1, &m_unitQuadVao);
+        m_unitQuadVao = 0;
+    }
 }
 
 void* GLRenderDevice::insertFence() {

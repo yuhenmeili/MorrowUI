@@ -37,6 +37,8 @@ struct RenderBatch {
     // displayLayer 一致，取组首项即可。underlay 批次始终画进 backdrop 段（§8.2）。
     int32_t displayLayer = 0;
     bool isUnderlay = false;
+    // 该批走共享单位四边形 + glDrawElementsInstanced（否则仍走合并 VBO + a_batch）
+    bool isInstancedQuad = false;
     // 本批次实例数据最近一次进入共享实例 arena 的提交纪元（SSBOManager::beginSubmission）。
     // 同次提交重复绘制（backdrop 多区域 + 屏幕路径）只重绑区间，不重填。
     uint64_t ssboUploadEpoch = 0;

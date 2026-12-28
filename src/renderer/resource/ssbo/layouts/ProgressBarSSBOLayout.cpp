@@ -8,7 +8,8 @@ namespace morrow {
 
 // color0 = trackColor，color1 = fillColor，
 // geomAttr = (displaySize.x, displaySize.y, rounding, alpha)，
-// stateAttr = (progress, direction, useTrackTexture, useFillTexture)。
+// stateAttr = (progress, direction, useTrackTexture, useFillTexture)；
+// extraAttr = mesh UV 矩形（实例化四边形路径用）。
 ProgressBarSSBOLayout::ProgressBarSSBOLayout() {
     m_layout = makeLayout<UIInstanceData>("progress_bar");
     m_layout.fields = {
@@ -18,7 +19,7 @@ ProgressBarSSBOLayout::ProgressBarSSBOLayout() {
         uiSlotField("geomAttr", offsetof(UIInstanceData, geomAttr), displayGeomSlot()),
         uiSlotField("stateAttr", offsetof(UIInstanceData, stateAttr),
                     {materialFloat("progress"), materialFloat("direction"), materialFloat("useTrackTexture"), materialFloat("useFillTexture")}),
-        uiSlotField("extraAttr", offsetof(UIInstanceData, extraAttr), zeroSlot())};
+        makeMeshUVRectField("extraAttr", offsetof(UIInstanceData, extraAttr))};
 }
 
 }  // namespace morrow
