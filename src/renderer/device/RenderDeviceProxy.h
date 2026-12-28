@@ -128,6 +128,8 @@ public:
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) override;
 
+    void bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) override;
+
     void deleteSSBO(HwSSBO ssbo) override;
 
     void* insertFence() override;

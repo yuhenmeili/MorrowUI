@@ -49,6 +49,9 @@ public:
 
     void update();
 
+    /// 仅重新绑定当前帧已写入的 SSBO 区间（不重新上传；见 SSBOManager 同帧去重）。
+    void bind();
+
     void* getDataPtr() const;
 
 private:

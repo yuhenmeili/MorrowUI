@@ -39,6 +39,9 @@ struct RenderBatch {
     // displayLayer 一致，取组首项即可。underlay 批次始终画进 backdrop 段（§8.2）。
     int32_t displayLayer = 0;
     bool isUnderlay = false;
+    // 本批次 SSBO 数据最近一次上传所属的主线程上传纪元（SSBOManager::beginUploadEpoch）。
+    // 同帧重复绘制（backdrop 多区域 + 屏幕路径）只重填一次，后续 draw 仅重新绑定区间。
+    uint64_t ssboUploadEpoch = 0;
 };
 
 }

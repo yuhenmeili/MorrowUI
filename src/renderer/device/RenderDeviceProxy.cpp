@@ -74,6 +74,7 @@ enum CommandType {
     Cmd_DeleteUBO,
     Cmd_CreateSSBO,
     Cmd_UpdateSSBO,
+    Cmd_BindSSBO,
     Cmd_DeleteSSBO,
     Cmd_CheckSSBOSupport,
     Cmd_QueryTextureFormatSupport,
@@ -279,6 +280,11 @@ struct UpdateUBOPayload {
 struct UpdateSSBOPayload {
     HwSSBO ssbo{0};
     std::shared_ptr<SSBOData> ssboData;
+    uint32_t bindingPoint = 0;
+};
+
+struct BindSSBOPayload {
+    HwSSBO ssbo{0};
     uint32_t bindingPoint = 0;
 };
 
@@ -958,6 +964,16 @@ void RenderDeviceProxy::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboDa
     pl->bindingPoint = bindingPoint;
 }
 
+void RenderDeviceProxy::bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) {
+    if (!m_threaded) {
+        m_realDevice->bindSSBO(ssbo, bindingPoint);
+        return;
+    }
+    auto* pl = CMD_BUF.push<BindSSBOPayload>(Cmd_BindSSBO);
+    pl->ssbo = ssbo;
+    pl->bindingPoint = bindingPoint;
+}
+
 void RenderDeviceProxy::deleteSSBO(HwSSBO ssbo) {
     if (!m_threaded) {
         m_realDevice->deleteSSBO(ssbo);
@@ -1516,6 +1532,12 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                     m_realDevice->updateSSBO(pl->ssbo, pl->ssboData, pl->bindingPoint);
                     m_frameSSBORecyclables.push_back(pl->ssboData);
                 }
+                break;
+            }
+            case Cmd_BindSSBO: {
+                auto* pl = static_cast<BindSSBOPayload*>(p);
+                if (pl->ssbo.isValid())
+                    m_realDevice->bindSSBO(pl->ssbo, pl->bindingPoint);
                 break;
             }
             case Cmd_CheckSSBOSupport: {

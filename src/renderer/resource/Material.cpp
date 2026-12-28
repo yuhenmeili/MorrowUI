@@ -88,7 +88,9 @@ void Material::setVector(const std::string& name, const Vector2& value) {
     if (it != m_vectorMap.end() && std::holds_alternative<Vector2>(it->second) && std::get<Vector2>(it->second) == value) {
         return; // 值未变：修订号不递增（脏标记 / 渲染签名依赖"真变化"语义）
     }
+    const bool isNewParam = (it == m_vectorMap.end());
     m_vectorMap[key] = value;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -98,7 +100,9 @@ void Material::setVector(const std::string& name, const Vector3& value) {
     if (it != m_vectorMap.end() && std::holds_alternative<Vector3>(it->second) && std::get<Vector3>(it->second) == value) {
         return;
     }
+    const bool isNewParam = (it == m_vectorMap.end());
     m_vectorMap[key] = value;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -108,7 +112,9 @@ void Material::setVector(const std::string& name, const Vector4& value) {
     if (it != m_vectorMap.end() && std::holds_alternative<Vector4>(it->second) && std::get<Vector4>(it->second) == value) {
         return;
     }
+    const bool isNewParam = (it == m_vectorMap.end());
     m_vectorMap[key] = value;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -122,6 +128,7 @@ VectorVariant Material::getVector(const std::string& name) const {
 
 void Material::removeVector(const std::string& name) {
     if (m_vectorMap.erase(m_attributePrefix + name) > 0) {
+        ++m_paramNameRevision;
         ++m_uniformRevision;
     }
 }
@@ -132,7 +139,9 @@ void Material::setMatrix4(const std::string& name, const Matrix4& matrix) {
     if (it != m_matrix4Map.end() && it->second == matrix) {
         return; // 值未变：修订号不递增（脏标记 / 渲染签名依赖"真变化"语义）
     }
+    const bool isNewParam = (it == m_matrix4Map.end());
     m_matrix4Map[key] = matrix;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -150,7 +159,9 @@ void Material::setFloat(const std::string& name, float value) {
     if (it != m_floatMap.end() && it->second == value) {
         return; // 值未变：修订号不递增（脏标记 / 渲染签名依赖"真变化"语义）
     }
+    const bool isNewParam = (it == m_floatMap.end());
     m_floatMap[key] = value;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -164,6 +175,7 @@ float Material::getFloat(const std::string& name) const {
 
 void Material::removeFloat(const std::string& name) {
     if (m_floatMap.erase(m_attributePrefix + name) > 0) {
+        ++m_paramNameRevision;
         ++m_uniformRevision;
     }
 }
@@ -232,7 +244,9 @@ void Material::setInt(const std::string& name, int32_t value) {
     if (it != m_intMap.end() && it->second == value) {
         return; // 值未变：修订号不递增（脏标记 / 渲染签名依赖"真变化"语义）
     }
+    const bool isNewParam = (it == m_intMap.end());
     m_intMap[key] = value;
+    if (isNewParam) ++m_paramNameRevision;
     ++m_uniformRevision;
 }
 
@@ -262,6 +276,9 @@ void Material::setIntArray(const std::string& name, const int32_t* values, int32
     int_array_data.data = const_cast<int32_t*>(values);
     int_array_data.size = size;
     int_array_data.step = step;
+    if (m_intArrayMap.find(int_array_data.name) == m_intArrayMap.end()) {
+        ++m_paramNameRevision;
+    }
     m_intArrayMap[int_array_data.name] = int_array_data;
     ++m_uniformRevision;
 }
@@ -294,6 +311,10 @@ HwGPUProgram MaterialInternal::shader(const Material& material) {
 
 HwGPUProgram MaterialInternal::batchShader(const Material& material) {
     return material.m_gpuState->batchShader;
+}
+
+uint64_t MaterialInternal::paramNameRevision(const Material& material) {
+    return material.m_paramNameRevision;
 }
 
 void Material::setBlendEnabled(bool enabled) {

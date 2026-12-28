@@ -64,6 +64,9 @@ void BatchManager::addRenderable(std::shared_ptr<Material> material,
 void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
     auto& statistics = *frameState->batchStatistics;
     statistics.renderItemCount = static_cast<uint32_t>(m_renderables.size());
+    if (frameState->ssboManager) {
+        frameState->ssboManager->beginUploadEpoch();
+    }
 
     // ---- 增量合批：比较可渲染列表是否与上一帧相同 ----
     if (isRenderableListUnchanged()) {

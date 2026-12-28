@@ -200,6 +200,9 @@ private:
     std::string m_fragmentShaderResource;
     uint64_t m_batchCompatibilityRevision = 1;
     uint64_t m_uniformRevision = 1;
+    // 参数“名字集合”修订号：仅在参数名新增/删除时递增（参数值变化不递增）。
+    // 供 SSBO 参数绑定护栏按修订跳过重复扫描（MaterialInternal::paramNameRevision）。
+    uint64_t m_paramNameRevision = 1;
     float m_boundsMargin = 0.0f;
     mutable uint64_t m_cachedBatchCompatibilityRevision = 0;
     mutable uint64_t m_cachedBatchCompatibilityHash = 0;

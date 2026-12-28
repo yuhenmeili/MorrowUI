@@ -46,8 +46,7 @@ bool VertexArray::needsMeshUpload(
         const auto& mesh = meshFilter->getMesh();
         if (!mesh) continue;
 
-        const auto uploadedMesh = m_uploadedMeshes[uploadedIndex].mesh.lock();
-        if (uploadedMesh.get() != mesh.get() ||
+        if (m_uploadedMeshes[uploadedIndex].meshId != mesh->getId() ||
             m_uploadedMeshes[uploadedIndex].revision != mesh->getRevision()) {
             return true;
         }
@@ -64,7 +63,7 @@ void VertexArray::recordUploadedMeshes(HwGPUProgram program, const std::vector<s
         if (!meshFilter) continue;
         const auto& mesh = meshFilter->getMesh();
         if (!mesh) continue;
-        m_uploadedMeshes.push_back({mesh, mesh->getRevision()});
+        m_uploadedMeshes.push_back({mesh->getId(), mesh->getRevision()});
     }
 }
 

@@ -131,6 +131,9 @@ public:
 
     void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint);
 
+    /// 重新绑定本帧已写入的 SSBO 区间（同帧重复绘制用；无新写入时忽略）
+    void bindSSBO(HwSSBO ssbo, uint32_t bindingPoint);
+
     /// 删除 SSBO（GL 线程）：销毁注册表槽位，GL 缓冲与分段 fence 随 ~GlSSBO 删除
     void deleteSSBO(HwSSBO ssbo);
 

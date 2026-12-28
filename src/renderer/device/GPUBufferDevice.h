@@ -44,6 +44,9 @@ public:
 
     virtual void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) = 0;
 
+    /// 仅重新绑定该 SSBO 当前帧已写入的环形分段区间（不重新上传数据）。
+    virtual void bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) = 0;
+
     /// 删除 SSBO（含持久映射环形分段的 fence 清理，见 ~GlSSBO）
     virtual void deleteSSBO(HwSSBO ssbo) = 0;
 

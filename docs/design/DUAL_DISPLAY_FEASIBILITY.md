@@ -347,6 +347,8 @@ engineOptions.screenMode = ScreenRenderMode::Mirror; // 默认值，可省略；
 `RenderBatchPool::release / releaseAll` 归还池对象时调用。批次结构稳定的帧仍走
 增量缓存路径（不 rebuild 就不归还），上传跳过优化保留；仅重建帧强制首帧重传。
 
+> 2026-12-28 后续（P0-1，见 [SSBO_BATCHING_ARCHITECTURE_ASSESSMENT.md](../analysis/SSBO_BATCHING_ARCHITECTURE_ASSESSMENT.md) §5.1）：该全池失效会把“批次结构变化”放大为“所有批次 VBO 全量重传”（动态 show/hide 场景每帧触发）。现改为 `VertexArray` 缓存记录 `Mesh` 唯一 ID（进程内单调递增、不复用）+ 内容修订号，`needsMeshUpload` 按身份精确比对；上述两类误命中（含 weak_ptr 地址复用）不再可能，`invalidateMeshCache()` 与归还池时的全池清空已移除。池槽位轮换到不同网格组合时仍会重传，组合等价的批次不再重传。
+
 ### 9.2 Independent 多屏显示异常（先画的屏不上屏）
 
 `eglSwapBuffers` 要求目标 surface 是**调用线程当前的 draw surface**，否则报

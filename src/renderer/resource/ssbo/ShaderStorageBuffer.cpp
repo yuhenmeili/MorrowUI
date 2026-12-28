@@ -31,6 +31,12 @@ void ShaderStorageBuffer::update() {
     RENDERINGTHREAD->updateSSBO(m_ssbo, m_ssboData, 0);
 }
 
+void ShaderStorageBuffer::bind() {
+    if (m_ssbo.isValid()) {
+        RENDERINGTHREAD->bindSSBO(m_ssbo, 0);
+    }
+}
+
 void* ShaderStorageBuffer::getDataPtr() const {
     return m_ssboData->data.data();
 }

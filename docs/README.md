@@ -59,6 +59,7 @@
 | [GODOT_CANVAS_BATCHING_COMPARISON.md](analysis/GODOT_CANVAS_BATCHING_COMPARISON.md) | 与 Godot 4.8 Canvas 合批策略对比 |
 | [QNX_EVENT_SYSTEM_COMPARISON.md](analysis/QNX_EVENT_SYSTEM_COMPARISON.md) | QNX 侧事件系统评估，与 Godot / Unity / UE5 输入架构对比 |
 | [RENDER_THREAD_COMMUNICATION_COMPARISON.md](analysis/RENDER_THREAD_COMMUNICATION_COMPARISON.md) | 主线程与渲染线程交互模型评估（对标 Godot / Filament / Unity / UE） |
+| [SSBO_BATCHING_ARCHITECTURE_ASSESSMENT.md](analysis/SSBO_BATCHING_ARCHITECTURE_ASSESSMENT.md) | SSBO 合批评估：单批 SSBO 核实、动态 HMI 适配与其他引擎方案对比 |
 | [TextFont_Optimization_Status.md](analysis/TextFont_Optimization_Status.md) | 文本与字体优化现状分析（历史记录，建议已落地或转为按需） |
 | [VertexArray_Optimization.md](analysis/VertexArray_Optimization.md) | `VertexArray::updateFromMeshes` 性能分析（结论：当前性能充足） |
 

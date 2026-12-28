@@ -3,11 +3,19 @@
 //
 
 #include "morrow/base/Mesh.h"
+#include <atomic>
 #include <cmath>
 
 namespace morrow {
 
-Mesh::Mesh() = default;
+namespace {
+uint64_t nextMeshId() {
+    static std::atomic<uint64_t> counter{1};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+}  // namespace
+
+Mesh::Mesh() : m_id(nextMeshId()) {}
 
 Mesh::~Mesh() = default;
 
@@ -124,6 +132,10 @@ uint64_t Mesh::getBatchCompatibilityHash() const {
 
 uint64_t Mesh::getRevision() const {
     return m_revision;
+}
+
+uint64_t Mesh::getId() const {
+    return m_id;
 }
 
 void Mesh::clear() {

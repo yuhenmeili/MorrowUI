@@ -134,6 +134,9 @@ public:
     size_t sectionBytes = 0;
     void* sectionFences[kSectionCount] = {};
     bool bindingValidated = false;
+    // 本帧（m_ssboFrameSequence 对应分段）最后写入的区间：仅供同帧 bindSSBO 复用
+    size_t lastUploadedSize = 0;
+    uint32_t lastUploadedSection = 0xFFFFFFFFu;
 };
 
 class GlRenderTarget {

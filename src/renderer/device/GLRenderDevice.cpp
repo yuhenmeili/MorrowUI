@@ -923,6 +923,8 @@ void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
 
     glSsbo->persistentMapped = true;
     glSsbo->sectionBytes = sectionBytes;
+    glSsbo->lastUploadedSize = 0;
+    glSsbo->lastUploadedSection = 0xFFFFFFFFu;
 
     if (recreate) {
         ++m_ssboPersistentRecreateCount;
@@ -984,6 +986,24 @@ void GLRenderDevice::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData,
     }
 
     m_ssboFrameSectionWrites.emplace_back(ssbo, sectionIndex);
+    glSsbo->lastUploadedSize = ssboData->size;
+    glSsbo->lastUploadedSection = sectionIndex;
+}
+
+void GLRenderDevice::bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) {
+    if (m_ssboPersistentBroken)
+        return;
+    auto* glSsbo = m_registry.getSSBO(ssbo);
+    if (!glSsbo || !glSsbo->persistentMapped || glSsbo->lastUploadedSize == 0)
+        return;
+    const uint32_t sectionIndex = m_ssboFrameSequence % GlSSBO::kSectionCount;
+    // 仅允许绑定本帧刚写入的分段；跨帧时旧分段可能已被覆盖或即将被覆盖。
+    if (glSsbo->lastUploadedSection != sectionIndex)
+        return;
+    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, bindingPoint, glSsbo->bufferID,
+                      static_cast<GLintptr>(sectionIndex * glSsbo->sectionBytes),
+                      static_cast<GLsizeiptr>(glSsbo->lastUploadedSize));
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 }
 
 void GLRenderDevice::deleteSSBO(HwSSBO ssbo) {

@@ -71,6 +71,11 @@ public:
     ///（如图集逐帧换帧只改 UV）。
     [[nodiscard]] uint64_t getRevision() const;
 
+    /// 对象唯一标识：进程内单调递增，不复用。供批次池复用 VertexArray 时区分
+    /// “同一个 Mesh 的内容修订”与“不同 Mesh 对象恰好地址相同（堆地址复用）”，
+    /// 避免缓存误命中。
+    [[nodiscard]] uint64_t getId() const;
+
     void clear();
 
 private:
@@ -82,6 +87,7 @@ private:
     std::vector<Vector3> m_normals;
     std::vector<Vector4> m_colors;
     PrimitiveType m_drawMode = PrimitiveType::TRIANGLES;
+    uint64_t m_id = 0;
     uint64_t m_revision = 1;
     uint64_t m_batchCompatibilityRevision = 1;
     mutable uint64_t m_cachedBatchCompatibilityRevision = 0;

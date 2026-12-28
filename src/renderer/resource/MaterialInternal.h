@@ -26,6 +26,9 @@ struct MaterialInternal {
 
     /// 构建（或复用）program；enableSSBO 对应批路径变体
     static HwGPUProgram buildShader(Material& material, bool enableSSBO = false);
+
+    /// 材质参数名字集合修订号（仅在参数名新增/删除时递增，值变化不变）
+    static uint64_t paramNameRevision(const Material& material);
 };
 
 } // namespace morrow
