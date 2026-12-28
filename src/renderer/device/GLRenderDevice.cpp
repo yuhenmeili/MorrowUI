@@ -37,9 +37,10 @@ GLRenderDevice::GLRenderDevice(PlatformSharedPtr platform, const RenderDeviceOpt
 GLRenderDevice::~GLRenderDevice() {
     // 固定容量设施诊断汇总（不变量 13/20）
     if (m_ssboPersistentCreateCount > 0 || m_ssboPersistentRecreateCount > 0) {
-        LOG_I("SSBO persistent ring summary: created={} recreated={} sectionWaits={} waitTimeouts={} frames={}",
+        LOG_I("SSBO arena summary: created={} recreated={} sectionBytes={} submissions={} sectionWaits={} waitTimeouts={} bindRejects={}",
               m_ssboPersistentCreateCount, m_ssboPersistentRecreateCount,
-              m_ssboSectionWaitCount, m_ssboSectionWaitTimeoutCount, m_ssboFrameSequence);
+              m_ssboArenaMaxSectionBytes, m_ssboArenaSubmissionCount,
+              m_ssboSectionWaitCount, m_ssboSectionWaitTimeoutCount, m_ssboArenaBindRejectCount);
     }
 }
 
@@ -823,29 +824,41 @@ void GLRenderDevice::deleteUBO(HwUBO ubo) {
     m_registry.destroyUBO(ubo);
 }
 
-HwSSBO GLRenderDevice::createSSBOSync() {
-    return m_registry.allocateSSBO();
-}
-
-void GLRenderDevice::createSSBORender(HwSSBO handle) {
-    auto* ssbo = new GlSSBO();
-    glGenBuffers(1, &ssbo->bufferID);
-    m_registry.commitSSBO(handle, ssbo);
-}
-
 // ---------------------------------------------------------------------------
-// SSBO：持久映射环形分段（glBufferStorage，唯一上传路径，无回退）
+// 实例 arena（SSBO）：设备级共享持久映射环形分段（唯一上传路径，无回退）
 //
-// 每帧上传改为 memcpy 进常驻持久映射存储的分段，取代 glBufferData 整块重分配；
-// 段间用独立 fence 做 GPU 帧隔离：写入某段前必须等待该段上一次写入的 fence
-// （稳态下该段 3 帧前写入、GPU 早已完成，立即返回）。
+// 所有 SSBO 批共享一个常驻 GPU 缓冲：每个提交把全部批实例数据顺序写入
+// 当前分段（批次只记录区间，绘制前用 glBindBufferRange 绑定该区间）；
+// 段间用独立 fence 做 GPU 隔离：写入某段前必须等待该段上一次提交的 fence
+// （稳态下该段 3 次提交前写入、GPU 早已完成，立即返回）。缓冲对象数、
+// fence 数与批次数无关。
 // desktop GL ≥ 4.4 为核心 API；ES（含 3.2）从未纳入核心，走 EXT_buffer_storage
 // 扩展入口点（eglGetProcAddress 运行时加载）。驱动能力不足时输出 LOG_E 并
 // 跳过上传（无回退语义，仅防御硬崩溃）。
 // ---------------------------------------------------------------------------
 
-void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
-    if (glSsbo->persistentMapped && glSsbo->sectionBytes >= size) {
+uint32_t GLRenderDevice::querySSBOOffsetAlignment() {
+    if (!m_ssboOffsetAlignmentKnown) {
+        m_ssboOffsetAlignmentKnown = true;
+        GLint alignment = 0;
+        if (checkSSBOSupport()) {
+            glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &alignment);
+        }
+        if (alignment <= 0) {
+            alignment = 256;
+        }
+        m_ssboOffsetAlignment = alignment;
+    }
+    return static_cast<uint32_t>(m_ssboOffsetAlignment);
+}
+
+uint32_t GLRenderDevice::ssboOffsetAlignment() const {
+    return m_ssboOffsetAlignment > 0 ? static_cast<uint32_t>(m_ssboOffsetAlignment) : 256u;
+}
+
+void GLRenderDevice::ensureSSBOArenaStorage(size_t size) {
+    GlSSBO& arena = m_instanceArena;
+    if (arena.persistentMapped && arena.sectionBytes >= size) {
         return;
     }
 
@@ -879,28 +892,27 @@ void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
     }
 #endif
 
-    if (m_ssboOffsetAlignment <= 0) {
-        glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &m_ssboOffsetAlignment);
-        if (m_ssboOffsetAlignment <= 0)
-            m_ssboOffsetAlignment = 256;
-    }
-
-    const size_t alignment = static_cast<size_t>(m_ssboOffsetAlignment);
+    const size_t alignment = static_cast<size_t>(querySSBOOffsetAlignment());
     const size_t sectionBytes = ((size + alignment - 1) / alignment) * alignment;
     const GLsizeiptr capacity = static_cast<GLsizeiptr>(sectionBytes * GlSSBO::kSectionCount);
-    const bool recreate = glSsbo->persistentMapped;
+    const bool recreate = arena.persistentMapped;
+    arena.persistentMapped = false;
+    arena.mappedBase = nullptr;
+    arena.lastUploadedSize = 0;
+    arena.lastUploadedSection = 0xFFFFFFFFu;
+    arena.bindingValidated = false;
 
-    if (glSsbo->bufferID)
-        glDeleteBuffers(1, &glSsbo->bufferID);
-    for (void*& fence : glSsbo->sectionFences) {
+    if (arena.bufferID)
+        glDeleteBuffers(1, &arena.bufferID);
+    for (void*& fence : arena.sectionFences) {
         if (fence) {
             glDeleteSync(static_cast<GLsync>(fence));
             fence = nullptr;
         }
     }
 
-    glGenBuffers(1, &glSsbo->bufferID);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, glSsbo->bufferID);
+    glGenBuffers(1, &arena.bufferID);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, arena.bufferID);
 #ifdef OPENGL_GLFW
     glBufferStorage(GL_SHADER_STORAGE_BUFFER, capacity, nullptr,
                     GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
@@ -908,23 +920,22 @@ void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
     bufferStorageFn(GL_SHADER_STORAGE_BUFFER, capacity, nullptr,
                     GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
 #endif
-    glSsbo->mappedBase = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, capacity,
-                                          GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
+    arena.mappedBase = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, capacity,
+                                        GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
-    if (!glSsbo->mappedBase) {
+    if (!arena.mappedBase) {
         LOG_E("SSBO persistent map failed (capacity {} bytes), SSBO upload skipped",
               static_cast<size_t>(capacity));
-        glDeleteBuffers(1, &glSsbo->bufferID);
-        glSsbo->bufferID = 0;
+        glDeleteBuffers(1, &arena.bufferID);
+        arena.bufferID = 0;
         m_ssboPersistentBroken = true;
         return;
     }
 
-    glSsbo->persistentMapped = true;
-    glSsbo->sectionBytes = sectionBytes;
-    glSsbo->lastUploadedSize = 0;
-    glSsbo->lastUploadedSection = 0xFFFFFFFFu;
+    arena.persistentMapped = true;
+    arena.sectionBytes = sectionBytes;
+    m_ssboArenaMaxSectionBytes = std::max(m_ssboArenaMaxSectionBytes, sectionBytes);
 
     if (recreate) {
         ++m_ssboPersistentRecreateCount;
@@ -939,21 +950,21 @@ void GLRenderDevice::ensureSSBOStorage(GlSSBO* glSsbo, size_t size) {
     }
 }
 
-void GLRenderDevice::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) {
-    if (m_ssboPersistentBroken)
+void GLRenderDevice::updateSSBOArena(std::shared_ptr<SSBOData> ssboData) {
+    if (m_ssboPersistentBroken || !ssboData || ssboData->size == 0) {
         return;
-    auto* glSsbo = m_registry.getSSBO(ssbo);
-    if (!glSsbo || !ssboData || ssboData->size == 0)
-        return;
+    }
 
-    ensureSSBOStorage(glSsbo, ssboData->size);
-    if (!glSsbo->persistentMapped)
+    ensureSSBOArenaStorage(ssboData->size);
+    GlSSBO& arena = m_instanceArena;
+    if (!arena.persistentMapped) {
         return;
+    }
 
-    const uint32_t sectionIndex = m_ssboFrameSequence % GlSSBO::kSectionCount;
+    const uint32_t sectionIndex = m_ssboArenaSection;
 
     // 段隔离：等待该段上一次写入的 GPU fence（超时上限见 kSSBOSectionWaitTimeoutNs）
-    if (void* fence = glSsbo->sectionFences[sectionIndex]) {
+    if (void* fence = arena.sectionFences[sectionIndex]) {
         if (!waitFence(fence, kSSBOSectionWaitTimeoutNs)) {
             ++m_ssboSectionWaitTimeoutCount;
             if (m_ssboSectionWaitTimeoutCount == 1 || m_ssboSectionWaitTimeoutCount % 100 == 0) {
@@ -962,68 +973,76 @@ void GLRenderDevice::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData,
             }
         }
         glDeleteSync(static_cast<GLsync>(fence));
-        glSsbo->sectionFences[sectionIndex] = nullptr;
+        arena.sectionFences[sectionIndex] = nullptr;
         ++m_ssboSectionWaitCount;
     }
 
-    uint8_t* dst = static_cast<uint8_t*>(glSsbo->mappedBase) + sectionIndex * glSsbo->sectionBytes;
+    uint8_t* dst = static_cast<uint8_t*>(arena.mappedBase) + sectionIndex * arena.sectionBytes;
     std::memcpy(dst, ssboData->data.data(), ssboData->size);
 
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, glSsbo->bufferID);
-    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, bindingPoint, glSsbo->bufferID,
-                      static_cast<GLintptr>(sectionIndex * glSsbo->sectionBytes),
-                      static_cast<GLsizeiptr>(ssboData->size));
+    arena.lastUploadedSize = ssboData->size;
+    arena.lastUploadedSection = sectionIndex;
+}
+
+void GLRenderDevice::bindSSBOArenaRange(uint32_t bindingPoint, uint32_t offset, uint32_t size) {
+    if (m_ssboPersistentBroken) {
+        return;
+    }
+    GlSSBO& arena = m_instanceArena;
+    const uint32_t sectionIndex = m_ssboArenaSection;
+    if (!arena.persistentMapped || size == 0 || arena.lastUploadedSection != sectionIndex ||
+        offset > arena.lastUploadedSize || size > arena.lastUploadedSize - offset) {
+        ++m_ssboArenaBindRejectCount;
+        return;
+    }
+    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, bindingPoint, arena.bufferID,
+                      static_cast<GLintptr>(sectionIndex * arena.sectionBytes + offset),
+                      static_cast<GLsizeiptr>(size));
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
-    // 绑定校验：每个 SSBO 生命周期一次（此前每帧执行，构成每帧一次同步查询）
-    if (!glSsbo->bindingValidated) {
-        glSsbo->bindingValidated = true;
+    // 绑定校验：arena 生命周期内一次（此前每 SSBO 一次/每帧一次同步查询）
+    if (!arena.bindingValidated) {
+        arena.bindingValidated = true;
         GLint boundBuffer = 0;
         glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, bindingPoint, &boundBuffer);
-        if (static_cast<GLuint>(boundBuffer) != glSsbo->bufferID) {
-            LOG_E("SSBO bound at point {}: {} (expected: {})", bindingPoint, boundBuffer, glSsbo->bufferID);
+        if (static_cast<GLuint>(boundBuffer) != arena.bufferID) {
+            LOG_E("SSBO arena bound at point {}: {} (expected: {})", bindingPoint, boundBuffer, arena.bufferID);
         }
     }
-
-    m_ssboFrameSectionWrites.emplace_back(ssbo, sectionIndex);
-    glSsbo->lastUploadedSize = ssboData->size;
-    glSsbo->lastUploadedSection = sectionIndex;
 }
 
-void GLRenderDevice::bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) {
-    if (m_ssboPersistentBroken)
-        return;
-    auto* glSsbo = m_registry.getSSBO(ssbo);
-    if (!glSsbo || !glSsbo->persistentMapped || glSsbo->lastUploadedSize == 0)
-        return;
-    const uint32_t sectionIndex = m_ssboFrameSequence % GlSSBO::kSectionCount;
-    // 仅允许绑定本帧刚写入的分段；跨帧时旧分段可能已被覆盖或即将被覆盖。
-    if (glSsbo->lastUploadedSection != sectionIndex)
-        return;
-    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, bindingPoint, glSsbo->bufferID,
-                      static_cast<GLintptr>(sectionIndex * glSsbo->sectionBytes),
-                      static_cast<GLsizeiptr>(glSsbo->lastUploadedSize));
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-}
-
-void GLRenderDevice::deleteSSBO(HwSSBO ssbo) {
-    // 注册表销毁槽位，GL 缓冲与分段 fence 由 ~GlSSBO 清理（须在 GL 线程调用；
-    // 持久映射的 glBufferStorage 随缓冲删除解除）。
-    // 关停路径（阶段 3 sync 之后）不可能有本帧未 fence 的在途段写入。
-    m_registry.destroySSBO(ssbo);
-}
-
-void GLRenderDevice::endSSBOFrame() {
-    for (const auto& [handle, section] : m_ssboFrameSectionWrites) {
-        auto* glSsbo = m_registry.getSSBO(handle);
-        if (!glSsbo)
-            continue;
-        if (glSsbo->sectionFences[section])
-            glDeleteSync(static_cast<GLsync>(glSsbo->sectionFences[section]));
-        glSsbo->sectionFences[section] = insertFence();
+void GLRenderDevice::endSSBOArenaSubmission() {
+    GlSSBO& arena = m_instanceArena;
+    if (arena.persistentMapped && arena.lastUploadedSection == m_ssboArenaSection) {
+        if (arena.sectionFences[m_ssboArenaSection]) {
+            glDeleteSync(static_cast<GLsync>(arena.sectionFences[m_ssboArenaSection]));
+        }
+        arena.sectionFences[m_ssboArenaSection] = insertFence();
+        ++m_ssboArenaSubmissionCount;
     }
-    m_ssboFrameSectionWrites.clear();
-    ++m_ssboFrameSequence;
+    m_ssboArenaSection = (m_ssboArenaSection + 1) % GlSSBO::kSectionCount;
+}
+
+void GLRenderDevice::releaseSSBOArena() {
+    GlSSBO& arena = m_instanceArena;
+    if (arena.bufferID) {
+        glDeleteBuffers(1, &arena.bufferID);
+    }
+    for (void*& fence : arena.sectionFences) {
+        if (fence) {
+            glDeleteSync(static_cast<GLsync>(fence));
+            fence = nullptr;
+        }
+    }
+    arena.bufferID = 0;
+    arena.bufferSize = 0;
+    arena.persistentMapped = false;
+    arena.mappedBase = nullptr;
+    arena.sectionBytes = 0;
+    arena.lastUploadedSize = 0;
+    arena.lastUploadedSection = 0xFFFFFFFFu;
+    arena.bindingValidated = false;
+    m_ssboArenaSection = 0;
 }
 
 void* GLRenderDevice::insertFence() {

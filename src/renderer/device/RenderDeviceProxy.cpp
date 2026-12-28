@@ -72,10 +72,10 @@ enum CommandType {
     Cmd_UpdateUBO,
     Cmd_BindUBO,
     Cmd_DeleteUBO,
-    Cmd_CreateSSBO,
-    Cmd_UpdateSSBO,
-    Cmd_BindSSBO,
-    Cmd_DeleteSSBO,
+    Cmd_UpdateSSBOArena,
+    Cmd_BindSSBOArenaRange,
+    Cmd_EndSSBOArenaSubmission,
+    Cmd_ReleaseSSBOArena,
     Cmd_CheckSSBOSupport,
     Cmd_QueryTextureFormatSupport,
     Cmd_QueryAllTextureFormats,
@@ -164,10 +164,6 @@ struct DeleteUBOPayload {
     HwUBO ubo{0};
 };
 
-struct DeleteSSBOPayload {
-    HwSSBO ssbo{0};
-};
-
 struct DrawVBOPayload {
     HwVBO vbo{0};
     int32_t instanceCount = 0;
@@ -212,10 +208,6 @@ struct SetGPUProgramParamMat4Payload {
 
 struct CreateUBOPayload {
     HwUBO ubo{0};
-};
-
-struct CreateSSBOPayload {
-    HwSSBO ssbo{0};
 };
 
 struct CheckSSBOSupportPayload {
@@ -277,15 +269,14 @@ struct UpdateUBOPayload {
     std::shared_ptr<UBOData> uboData;
 };
 
-struct UpdateSSBOPayload {
-    HwSSBO ssbo{0};
+struct UpdateSSBOArenaPayload {
     std::shared_ptr<SSBOData> ssboData;
-    uint32_t bindingPoint = 0;
 };
 
-struct BindSSBOPayload {
-    HwSSBO ssbo{0};
+struct BindSSBOArenaRangePayload {
     uint32_t bindingPoint = 0;
+    uint32_t offset = 0;
+    uint32_t size = 0;
 };
 
 // --- FBO / depth state payloads ---
@@ -560,6 +551,7 @@ void RenderDeviceProxy::warmupTextureFormatCache() {
             m_formatSupportCache[static_cast<int32_t>(format)] =
                 m_realDevice->isTextureFormatSupported(format);
         }
+        m_ssboOffsetAlignment = m_realDevice->querySSBOOffsetAlignment();
         m_formatSupportCacheWarmed = true;
         return;
     }
@@ -577,6 +569,7 @@ void RenderDeviceProxy::warmupTextureFormatCache() {
               support.size(), kPrewarmFormatCount);
         return;
     }
+    m_ssboOffsetAlignment = m_realDevice->ssboOffsetAlignment();
     for (int32_t i = 0; i < kPrewarmFormatCount; ++i) {
         m_formatSupportCache[static_cast<int32_t>(kPrewarmFormats[i])] = support[static_cast<size_t>(i)] != 0;
     }
@@ -938,49 +931,48 @@ void RenderDeviceProxy::deleteUBO(HwUBO ubo) {
 }
 
 // ---------------------------------------------------------------------------
-// SSBO
+// 实例 arena（SSBO）
 // ---------------------------------------------------------------------------
 
-HwSSBO RenderDeviceProxy::createSSBO() {
-    HwSSBO handle = m_realDevice->createSSBOSync();
+void RenderDeviceProxy::updateSSBOArena(std::shared_ptr<SSBOData> ssboData) {
     if (!m_threaded) {
-        m_realDevice->createSSBORender(handle);
-        return handle;
-    }
-    auto* pl = CMD_BUF.push<CreateSSBOPayload>(Cmd_CreateSSBO);
-    pl->ssbo = handle;
-    return handle;
-}
-
-void RenderDeviceProxy::updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) {
-    if (!m_threaded) {
-        m_realDevice->updateSSBO(ssbo, ssboData, bindingPoint);
+        m_realDevice->updateSSBOArena(ssboData);
         m_currentFrameSSBORecyclables.push_back(std::move(ssboData));
         return;
     }
-    auto* pl = CMD_BUF.pushNT<UpdateSSBOPayload>(Cmd_UpdateSSBO);
-    pl->ssbo = ssbo;
+    auto* pl = CMD_BUF.pushNT<UpdateSSBOArenaPayload>(Cmd_UpdateSSBOArena);
     pl->ssboData = std::move(ssboData);
-    pl->bindingPoint = bindingPoint;
 }
 
-void RenderDeviceProxy::bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) {
+void RenderDeviceProxy::bindSSBOArenaRange(uint32_t bindingPoint, uint32_t offset, uint32_t size) {
     if (!m_threaded) {
-        m_realDevice->bindSSBO(ssbo, bindingPoint);
+        m_realDevice->bindSSBOArenaRange(bindingPoint, offset, size);
         return;
     }
-    auto* pl = CMD_BUF.push<BindSSBOPayload>(Cmd_BindSSBO);
-    pl->ssbo = ssbo;
+    auto* pl = CMD_BUF.push<BindSSBOArenaRangePayload>(Cmd_BindSSBOArenaRange);
     pl->bindingPoint = bindingPoint;
+    pl->offset = offset;
+    pl->size = size;
 }
 
-void RenderDeviceProxy::deleteSSBO(HwSSBO ssbo) {
+void RenderDeviceProxy::endSSBOArenaSubmission() {
     if (!m_threaded) {
-        m_realDevice->deleteSSBO(ssbo);
+        m_realDevice->endSSBOArenaSubmission();
         return;
     }
-    auto* pl = CMD_BUF.push<DeleteSSBOPayload>(Cmd_DeleteSSBO);
-    pl->ssbo = ssbo;
+    CMD_BUF.push(Cmd_EndSSBOArenaSubmission);
+}
+
+void RenderDeviceProxy::releaseSSBOArena() {
+    if (!m_threaded) {
+        m_realDevice->releaseSSBOArena();
+        return;
+    }
+    CMD_BUF.push(Cmd_ReleaseSSBOArena);
+}
+
+uint32_t RenderDeviceProxy::getSSBOOffsetAlignment() const {
+    return m_ssboOffsetAlignment != 0 ? m_ssboOffsetAlignment : 256u;
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,8 +1126,6 @@ void RenderDeviceProxy::recyclePendingFrame(PendingFrame&& frame) {
 
 void RenderDeviceProxy::endFrame() {
     if (!m_threaded) {
-        // SSBO 持久环形分段：帧末 fence 落账 + 帧序号推进（GL 线程 = 主线程）
-        m_realDevice->endSSBOFrame();
         // 帧末自检：RT 绑定栈应为空（bind/unbind 成对），未配对则回卷默认帧缓冲
         m_realDevice->rollbackUnbalancedRenderTarget();
         enqueuePendingFrame(m_realDevice->insertFence(), m_currentFrameRecyclables,
@@ -1259,9 +1249,6 @@ void RenderDeviceProxy::runCommand() {
 
         executeFrame(m_commandBuffers[readIdx]);
 
-        // SSBO 持久环形分段：帧末对本帧写入的 section 插入 fence 并推进帧序号
-        // （此时该帧全部命令已提交，fence 覆盖其所有 GPU 读取）
-        m_realDevice->endSSBOFrame();
         // 帧末自检：RT 绑定栈应为空（bind/unbind 成对），未配对则回卷默认帧缓冲
         m_realDevice->rollbackUnbalancedRenderTarget();
 
@@ -1434,12 +1421,6 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                     m_realDevice->deleteUBO(pl->ubo);
                 break;
             }
-            case Cmd_DeleteSSBO: {
-                auto* pl = static_cast<DeleteSSBOPayload*>(p);
-                if (pl->ssbo.isValid())
-                    m_realDevice->deleteSSBO(pl->ssbo);
-                break;
-            }
             case Cmd_DrawVBO: {
                 auto* pl = static_cast<DrawVBOPayload*>(p);
                 if (pl->vbo.isValid())
@@ -1520,24 +1501,25 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                     m_realDevice->bindUBO(pl->program, pl->ubo, pl->blockName, pl->bindingPoint);
                 break;
             }
-            case Cmd_CreateSSBO: {
-                auto* pl = static_cast<CreateSSBOPayload*>(p);
-                if (pl->ssbo.isValid())
-                    m_realDevice->createSSBORender(pl->ssbo);
-                break;
-            }
-            case Cmd_UpdateSSBO: {
-                auto* pl = static_cast<UpdateSSBOPayload*>(p);
-                if (pl->ssbo.isValid() && pl->ssboData) {
-                    m_realDevice->updateSSBO(pl->ssbo, pl->ssboData, pl->bindingPoint);
+            case Cmd_UpdateSSBOArena: {
+                auto* pl = static_cast<UpdateSSBOArenaPayload*>(p);
+                if (pl->ssboData) {
+                    m_realDevice->updateSSBOArena(pl->ssboData);
                     m_frameSSBORecyclables.push_back(pl->ssboData);
                 }
                 break;
             }
-            case Cmd_BindSSBO: {
-                auto* pl = static_cast<BindSSBOPayload*>(p);
-                if (pl->ssbo.isValid())
-                    m_realDevice->bindSSBO(pl->ssbo, pl->bindingPoint);
+            case Cmd_BindSSBOArenaRange: {
+                auto* pl = static_cast<BindSSBOArenaRangePayload*>(p);
+                m_realDevice->bindSSBOArenaRange(pl->bindingPoint, pl->offset, pl->size);
+                break;
+            }
+            case Cmd_EndSSBOArenaSubmission: {
+                m_realDevice->endSSBOArenaSubmission();
+                break;
+            }
+            case Cmd_ReleaseSSBOArena: {
+                m_realDevice->releaseSSBOArena();
                 break;
             }
             case Cmd_CheckSSBOSupport: {
@@ -1557,6 +1539,7 @@ void RenderDeviceProxy::executeFrame(CommandBuffer& buf) {
                     support[static_cast<size_t>(i)] =
                         m_realDevice->isTextureFormatSupported(kPrewarmFormats[i]) ? 1u : 0u;
                 }
+                m_realDevice->querySSBOOffsetAlignment();
                 pl->result.set_value(std::move(support));
                 break;
             }

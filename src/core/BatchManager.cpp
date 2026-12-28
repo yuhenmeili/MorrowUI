@@ -65,7 +65,7 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
     auto& statistics = *frameState->batchStatistics;
     statistics.renderItemCount = static_cast<uint32_t>(m_renderables.size());
     if (frameState->ssboManager) {
-        frameState->ssboManager->beginUploadEpoch();
+        frameState->ssboManager->beginSubmission();
     }
 
     // ---- 增量合批：比较可渲染列表是否与上一帧相同 ----
@@ -78,6 +78,18 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
     }
 
     statistics.batchCount = static_cast<uint32_t>(m_batches.size());
+
+    // ---- 实例 arena 准备：本提交所有 SSBO 批一次性填充 staging、一次上传 ----
+    // 批次结构变化时批对象更换，但 arena 是设备级共享缓冲，不随批创建/销毁。
+    if (frameState->ssboManager && frameState->isSSBOSupport) {
+        auto& ssboManager = *frameState->ssboManager;
+        for (auto& batch : m_batches) {
+            if (batch.isSSBOShader && batch.materials.size() > 1) {
+                ssboManager.appendBatch(batch);
+            }
+        }
+        ssboManager.submitArena();
+    }
 
     // ---- UBO 更新 ----
     m_ubo->update(frameState);
@@ -126,6 +138,9 @@ void BatchManager::renderBatches(std::shared_ptr<FrameState> frameState) {
 
     // 帧收尾：清空本帧模糊面片提交（组件在下一渲染帧的 update 阶段重新提交）
     backdropBlur.endFrame();
+    if (frameState->ssboManager) {
+        frameState->ssboManager->endSubmission();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +283,7 @@ void BatchManager::applyClipRect(const std::shared_ptr<FrameState>& frameState, 
 // ---------------------------------------------------------------------------
 void BatchManager::renderSSBOBatch(std::shared_ptr<FrameState> frameState, RenderBatch& batch) {
     auto ssboManager = frameState->ssboManager;
-    ssboManager->updateSSBO(batch);
+    ssboManager->bindBatch(batch);
 
     auto material = batch.materials[0];
     material->applyBatch();

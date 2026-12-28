@@ -564,13 +564,26 @@ TextureButton、Bounce、DefaultColor、DefaultImage 等 layout），shader 名�
 决定实例数据布局与提交方式；新增可实例化控件时同步扩展对应 layout，字段
 归位判定见不变量 22（参数绑定护栏对未登记参数限流告警）。
 
-实例数据经 `glBufferStorage` 持久映射环形分段上传：每个 SSBO 常驻 3 个分段，
-逐帧 memcpy 进当前分段并 `glBindBufferRange` 绑定段偏移，取代逐帧
-`glBufferData` 重分配；每段持有独立 fence，写入前等待该段上一次写入完成
-（稳态 3 帧前已 signal，零阻塞），构成 GPU 帧隔离。帧末由
-`RenderDeviceProxy` 调 `GLRenderDevice::endSSBOFrame()` 对本帧已写分段插入
-fence。桌面 GL ≥ 4.4 与 QNX（ES 3.2 目标）均为核心 API，无回退路径；创建/
-重建、段等待与超时计数在设备析构时汇总输出（不变量 13/20）。
+实例数据由设备级共享实例 arena 承载（`GLRenderDevice` 持有一个持久映射 SSBO，
+`SSBOManager` 只管 CPU staging 与区间分配；`RenderBatch` 不再持有 GPU 缓冲）：
+
+- 一次 `renderBatches` 提交对应 arena 的一个分段（提交开始由
+  `SSBOManager::beginSubmission` 重置游标、推进提交纪元；所有 SSBO 批按
+  `GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT` 对齐顺序排入 CPU staging，一次
+  `updateSSBOArena` 写入当前分段）；批次只记录 `ssboArenaOffset/size`。
+- 每个 SSBO 批绘制前经 `bindSSBOArenaRange` 发 `glBindBufferRange` 绑定该批
+  区间（GLSL `instances[0]` 即区间起点，shader 与 144B 布局不变）；同一次提交
+  内 backdrop 多区域 + 屏幕路径重复绘制不再重填/重传，只重绑区间。
+- arena 常驻 3 个分段，每段独立 fence；写入某段前等待该段上一次提交的完成
+  （稳态 3 次提交前已 signal，零阻塞）。提交末尾由 `BatchManager::renderBatches`
+  经 `RenderDeviceProxy` 调 `GLRenderDevice::endSSBOArenaSubmission()` 对当前
+  分段落 fence 并推进分段索引；fence 粒度与批次数无关。多窗口 Independent
+  模式下每个窗口的 `renderBatches` 各占一个提交分段，互不覆盖。
+- 缓冲对象数、fence 数、上传命令数均与批次数解耦为 O(1)/提交；arena 容量
+  按提交高水位增长（`glBufferStorage` 重建并记录 recreate）。桌面 GL ≥ 4.4 与
+  QNX（ES 3.2 目标）均为核心 API，无回退路径；创建/重建、段等待、超时与
+  绑定拒绝计数在设备析构时汇总输出（不变量 13/20）。关停阶段 2 经
+  `releaseSSBOArena()`（设备存活时入队删除命令）释放 arena 缓冲与 fence。
 
 所有路径必须产生一致的视觉结果。性能优化不能改变材质、变换、透明度和绘制顺序语义。
 
@@ -640,7 +653,7 @@ GPU 资源由对应的高层对象或专用管理器直接持有：
 | GPUProgram | Material（具名内置 shader） |
 | VBO / VertexArray | Mesh / VertexArray |
 | UBO | UniformBuffer 或对应渲染上下文 |
-| SSBO | SSBOManager / Batch 路径 |
+| SSBO | GLRenderDevice（设备级共享实例 arena；SSBOManager 只持 CPU staging） |
 | RenderTarget | OffscreenRenderTarget |
 
 对象通过 `RenderDevice` 接口创建、更新、绑定和删除 GPU 资源。接口以整数句柄
@@ -750,7 +763,7 @@ OES / 视频流像素与普通上传数据遵循同一多线程规则（8.2、8.
 
 主要能力包括：
 
-- VBO、UBO、SSBO 创建、更新、绑定和销毁；
+- VBO、UBO 创建、更新、绑定和销毁，以及实例 arena（SSBO）的上传、区间绑定与提交结束；
 - Texture 创建、上传、绑定和销毁；
 - Shader 创建、使用、Uniform 设置和销毁；
 - RenderTarget 创建、绑定和销毁；
@@ -809,8 +822,9 @@ CommandBuffer 使用环形 frame slot。主线程只有在写入速度超过渲�
 
 VBO、UBO、SSBO 和像素上传数据使用可复用缓冲或对象池。
 
-SSBO 的 GPU 侧存储是常驻持久映射环形分段（见 7.6），不参与逐帧分配与回收；
-CPU 侧 SSBOData staging 仍走回收池，按 Fence 完成后归还。
+SSBO 的 GPU 侧存储是设备持有的常驻持久映射环形分段 arena（见 7.6），不参与
+逐帧分配与回收，按提交分段复用前等待该段 fence；CPU 侧 SSBOData staging 每次
+提交从回收池取一块整帧缓冲，按 Fence 完成后归还。
 
 回收时机按数据用途区分：
 
@@ -1000,7 +1014,7 @@ Present
 | MainThreadDispatcher | worker → 主线程一次性任务队列（见 5） |
 | TextureManager | name → Texture 注册表（主线程） |
 | FontManager | 字体与字形图集（内部能力，见 6.5） |
-| SSBOManager | 实例数据上传与按 shader 分发（见 7.6） |
+| SSBOManager | 实例 arena 打包/偏移分配、提交上传与参数绑定护栏；GPU 缓冲归设备（见 7.6） |
 | BackdropBlurManager | 共享 Kawase 背景模糊链（见 7.8） |
 | TweenManager | 补间动画驱动（见 6.6） |
 | StaticAtlasManager | 应用注册的静态图集（见 8.2） |

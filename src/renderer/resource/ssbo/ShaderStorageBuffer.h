@@ -15,6 +15,9 @@ namespace morrow {
 class SSBOData;
 struct RenderBatch;
 
+// SSBO layout 描述（实例数据布局声明；每个批次的 GPU 实例缓冲已收敛为
+// 设备级共享 arena，见 SSBOManager 与 GPUBufferDevice 的实例 arena 接口）。
+
 // Shader属性描述
 struct ShaderAttribute {
     std::string name;
@@ -37,26 +40,6 @@ struct SSBOLayout {
     bool isValid() const {
         return elementSize > 0 && (filler || !fields.empty());
     }
-};
-
-class ShaderStorageBuffer {
-public:
-    ShaderStorageBuffer();
-
-    ~ShaderStorageBuffer();
-
-    void resize(size_t size);
-
-    void update();
-
-    /// 仅重新绑定当前帧已写入的 SSBO 区间（不重新上传；见 SSBOManager 同帧去重）。
-    void bind();
-
-    void* getDataPtr() const;
-
-private:
-    HwSSBO m_ssbo{0};
-    std::shared_ptr<SSBOData> m_ssboData;
 };
 
 } // morrow

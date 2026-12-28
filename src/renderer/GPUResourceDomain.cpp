@@ -64,14 +64,6 @@ void GPUResourceDomain::deleteUBO(HwUBO handle) {
     });
 }
 
-void GPUResourceDomain::deleteSSBO(HwSSBO handle) {
-    if (!handle.isValid())
-        return;
-    dispatch([handle](RenderDeviceProxy* device) {
-        device->deleteSSBO(handle);
-    });
-}
-
 void GPUResourceDomain::deleteGPUProgram(HwGPUProgram handle) {
     if (!handle.isValid())
         return;

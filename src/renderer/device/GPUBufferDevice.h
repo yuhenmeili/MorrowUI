@@ -39,16 +39,25 @@ public:
     /// 出口在所有者析构时正常删除）
     virtual void deleteUBO(HwUBO ubo) = 0;
 
-    //---------------------------------------------------SSBO---------------------------------------------------
-    virtual HwSSBO createSSBO() = 0;
+    //---------------------------------------------------实例 arena（SSBO）---------------------------------------------------
+    /// 把本提交的整块实例 staging 写入设备持有的实例 arena 当前环形分段。
+    /// 设备内部维护一个持久映射 SSBO（3 段 + 每段 fence），缓冲生命周期与
+    /// 逻辑批次解耦，批次只负责携带自己在 arena 内的区间。
+    virtual void updateSSBOArena(std::shared_ptr<SSBOData> ssboData) = 0;
 
-    virtual void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) = 0;
+    /// 绑定实例 arena 当前分段内的子区间（offset/size 相对分段起点）。
+    /// 每次 SSBO 批绘制前调用；不重新上传数据。
+    virtual void bindSSBOArenaRange(uint32_t bindingPoint, uint32_t offset, uint32_t size) = 0;
 
-    /// 仅重新绑定该 SSBO 当前帧已写入的环形分段区间（不重新上传数据）。
-    virtual void bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) = 0;
+    /// 结束一次 arena 提交：为当前分段插入 fence，并推进到下一分段。
+    virtual void endSSBOArenaSubmission() = 0;
 
-    /// 删除 SSBO（含持久映射环形分段的 fence 清理，见 ~GlSSBO）
-    virtual void deleteSSBO(HwSSBO ssbo) = 0;
+    /// 关停阶段 2（设备仍存活）：删除设备持有的实例 arena 缓冲与 fence。
+    virtual void releaseSSBOArena() = 0;
+
+    /// 实例 arena 子区间偏移对齐（GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT），
+    /// 启动期能力查询阶段缓存。
+    virtual uint32_t getSSBOOffsetAlignment() const = 0;
 
     //---------------------------------------------------GPU Fence（用于资源回收）---------------------------------------------------
     /// 在 GPU 命令流中插入 fence，返回不透明句柄（GL 下为 GLsync）。

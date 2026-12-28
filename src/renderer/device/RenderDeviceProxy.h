@@ -123,14 +123,16 @@ public:
 
     void deleteUBO(HwUBO ubo) override;
 
-    //---------------------------------------------------SSBO---------------------------------------------------
-    HwSSBO createSSBO() override;
+    //---------------------------------------------------实例 arena（SSBO）---------------------------------------------------
+    void updateSSBOArena(std::shared_ptr<SSBOData> ssboData) override;
 
-    void updateSSBO(HwSSBO ssbo, std::shared_ptr<SSBOData> ssboData, uint32_t bindingPoint) override;
+    void bindSSBOArenaRange(uint32_t bindingPoint, uint32_t offset, uint32_t size) override;
 
-    void bindSSBO(HwSSBO ssbo, uint32_t bindingPoint) override;
+    void endSSBOArenaSubmission() override;
 
-    void deleteSSBO(HwSSBO ssbo) override;
+    void releaseSSBOArena() override;
+
+    uint32_t getSSBOOffsetAlignment() const override;
 
     void* insertFence() override;
 
@@ -250,6 +252,7 @@ private:
     // 填满解码器会用到的格式，运行期只读；未命中时才保留兼容的懒查询路径
     std::unordered_map<int32_t, bool> m_formatSupportCache;
     bool m_formatSupportCacheWarmed = false;
+    uint32_t m_ssboOffsetAlignment = 256;
     uint8_t m_highWaterWarnMask = 0;   // bit0=75% 已告警，bit1=90% 已告警
     uint32_t m_overflowFrames = 0;     // 连续溢出帧计数（限制 LOG_E 频率）
 

@@ -3,8 +3,10 @@
 > 评估对象：MorrowUI 当前 SSBO 合批路径（`ARCHITECTURE.md` 第 7 节 + `src/core/`、`src/renderer/resource/ssbo/`、`src/renderer/device/`）。
 > 评估场景：车载 HMI——3D GUI 与 2D 控件按需显示/隐藏、状态频繁变化、元素集合每帧可能变化（动态合批），不是以静态界面为主。
 > 性质：现状分析、引擎对标与候选方向；候选方向后续按 `docs/README.md` 维护约定进入 `road_map/`。
-> 实施状态：§5.1 的 P0-1 / P0-2 / P0-3 已于 2026-12-28 实施（记录见 §5.1 末）。
+> 实施状态：§5.1 的 P0-1 / P0-2 / P0-3 与 §5.2 的 P1 已于 2026-12-28 实施（记录见 §5.1 末、§5.2 末）。
 > 相关文档：[GODOT_CANVAS_BATCHING_COMPARISON.md](GODOT_CANVAS_BATCHING_COMPARISON.md)（Godot 4.8 逐项对标，含 B2/B4/B5 建议）、[PERFORMANCE_OPTIMIZATION_ROADMAP.md](../road_map/PERFORMANCE_OPTIMIZATION_ROADMAP.md)（R-1 SSBO 填充去字符串查找）、[DUAL_DISPLAY_FEASIBILITY.md](../design/DUAL_DISPLAY_FEASIBILITY.md) §9.1（批次池归还时使 VBO 缓存失效的来历）。
+>
+> 说明：§2–§3 是 P0/P1 实施前的现状核实与评估基线（记录“为什么改”）；当前实现以 `ARCHITECTURE.md` §7.6 与 §5 实施记录为准。
 
 ---
 
@@ -222,6 +224,13 @@ Window → BatchManager（每窗口一个）
 **预期收益**：SSBO 对象数、帧末 fence 数、上传命令/staging 分配数由 O(batches) 降到 O(1)/帧；GPU 驻留从“各池槽位历史峰值之和 ×3”降到“单帧峰值 ×3”；批量 show/hide 导致的池槽位轮换不再触发 `glBufferStorage` 重建。**着色器、实例布局、合批语义、绘制顺序均不变**，改动集中在 `BatchDataDefine/RenderBatchPool/BatchManager/SSBOManager/ShaderStorageBuffer/GLRenderDevice/Proxy` 的资源归属一圈。
 
 **风险**：缓冲区所有权与关停协议变动（中等，已有 `GPU_RESOURCE_LIFECYCLE` 体系可遵循）；多窗口/多上下文下 arena 实例归属要明确（每设备、非全局）；`glBindBufferRange` 区间绑定需在单线程/多线程两条路径一致（现已在用，风险低）；arena 扩容时机若在帧内有挂起 fence，需要沿用当前“同线程顺序 + fence 重建”规则。
+
+**实施记录（2026-12-28）**：
+
+- **归属与生命周期**：arena 改为 `GLRenderDevice` 设备成员持有（单个持久映射 SSBO，3 分段 + 每段 fence），不进入 `ResourceRegistry`；关停阶段 2 由 `SSBOManager::releaseResources()` 经 `RenderDeviceProxy::releaseSSBOArena()` 入队删除命令（多线程在阶段 3 sync 执行，单线程直通），设备析构时不再有存活 GL 缓冲。`SSBOManager` 只保留 CPU staging 与偏移分配；`RenderBatch` 删除 `ssbo` 字段，只存 `ssboArenaOffset/ssboArenaSize`；`ShaderStorageBuffer` 类与 `GPUResourceDomain::deleteSSBO` 移除（`SSBOData`/`SSBOLayout` 保留）。
+- **提交模型**：`BatchManager::renderBatches` 在提交开始调 `SSBOManager::beginSubmission()`，所有 SSBO 批（`materials.size()>1`）按 `GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT` 顺序打包进整次提交的 staging，再 `submitArena()` 发**一条** `Cmd_UpdateSSBOArena`；绘制时每批只 `bindSSBOArenaRange(0, offset, size)`（`glBindBufferRange` 绑定分段基址 + 批偏移），shader 相对索引不变。提交末尾 `endSubmission()` 发 `Cmd_EndSSBOArenaSubmission`：当前分段落 fence 并推进分段索引，fence 数 O(1)/提交；多窗口 Independent 下每个窗口的 `renderBatches` 各占一个分段。
+- **对齐查询**：新增 `getSSBOOffsetAlignment()`，在既有启动期 `warmupTextureFormatCache()` 命令中顺带查询并缓存（不新增同步往返）；`GLRenderDevice::ensureSSBOArenaStorage` 按分段高水位增长并输出 created/recreated/sectionBytes/submissions/waits/bindRejects 汇总；`SSBOManager::releaseResources()` 输出 maxFrameBytes/batches/submissions/alignment 汇总。
+- **验证**：`DebugDemo --frames 5 --report-json`（单线程与 `--multithread`）、`BackblurDemo --report-json --frames 5`（backdrop 重复绘制 + 多线程）通过断言；关停审计无 SSBO 残留；M1/M3 门禁通过。
 
 ### 5.3 P1.5 / P2：按测量推进的实例下发与几何形态优化
 

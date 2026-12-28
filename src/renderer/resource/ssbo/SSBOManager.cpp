@@ -4,64 +4,165 @@
 
 #include "SSBOManager.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 
+#include "BatchDataDefine.h"
+#include "GlobalObject.h"
+#include "GpuTypes.h"
+#include "MaterialInternal.h"
+#include "RenderDeviceProxy.h"
 #include "morrow/Material.h"
 #include "morrow/utils/Log.h"
-#include "MaterialInternal.h"
 #include "ssbo/SSBOFieldBinding.h"
 
 namespace morrow {
 
-void SSBOManager::beginUploadEpoch() {
+namespace {
+RenderDeviceProxy* currentRenderDevice() {
+    const auto renderingThread = GlobalObject::getInstance().getRenderingThread();
+    return renderingThread ? renderingThread->getDevice().get() : nullptr;
+}
+}  // namespace
+
+uint32_t SSBOManager::resolveAlignment() const {
+    const auto* device = currentRenderDevice();
+    uint32_t alignment = device ? device->getSSBOOffsetAlignment() : 0;
+    if (alignment == 0) {
+        alignment = 256;
+    }
+    return alignment;
+}
+
+void SSBOManager::beginSubmission() {
     ++m_uploadEpoch;
+    m_cursor = 0;
+    m_alignment = resolveAlignment();
+    m_hasData = false;
+    m_submitted = false;
+    m_staging.reset();
 }
 
-void SSBOManager::updateSSBO(RenderBatch& batch) {
+bool SSBOManager::appendBatch(RenderBatch& batch) {
     if (!batch.ssboLayout) {
-        LOG_E("No SSBO layout selected for shader '{}', skip SSBO update", batch.shaderName);
-        return;
-    }
-    // 同帧重复绘制（如 backdrop 区域循环后再次画屏幕）：数据已在当前纪元上传，
-    // 只把绑定区间重新指向对应 SSBO（绑定点是全局状态，不能省）。
-    if (batch.ssbo && batch.ssboUploadEpoch == m_uploadEpoch) {
-        batch.ssbo->bind();
-        return;
-    }
-    if (updateSSBOForShader(batch.shaderName, batch)) {
-        batch.ssboUploadEpoch = m_uploadEpoch;
-    }
-}
-
-bool SSBOManager::updateSSBOForShader(const std::string& shaderName, RenderBatch& batch) {
-    if (batch.ssbo == nullptr) {
-        LOG_E("{} batch SSBO is null", shaderName);
+        LOG_E("No SSBO layout selected for shader '{}', skip SSBO batch", batch.shaderName);
         return false;
     }
 
     const SSBOLayout* layout = getLayout(*batch.ssboLayout);
     if (!layout->isValid()) {
-        LOG_E("Invalid SSBO layout for shader '{}': elementSize={}, fields={}, filler={}", shaderName, layout->elementSize, layout->fields.size(),
+        LOG_E("Invalid SSBO layout for shader '{}': elementSize={}, fields={}, filler={}", batch.shaderName, layout->elementSize, layout->fields.size(),
               static_cast<bool>(layout->filler));
         return false;
     }
 
     const auto batchSize = batch.materials.size();
     if (batch.transforms.size() != batchSize || batch.meshFilters.size() != batchSize) {
-        LOG_E("Batch array length mismatch for shader '{}': materials={}, transforms={}, meshFilters={}", shaderName, batchSize, batch.transforms.size(), batch.meshFilters.size());
+        LOG_E("Batch array length mismatch for shader '{}': materials={}, transforms={}, meshFilters={}", batch.shaderName, batchSize, batch.transforms.size(), batch.meshFilters.size());
         return false;
     }
 
-    validateBatchParamBindings(shaderName, *layout, batch);
+    validateBatchParamBindings(batch.shaderName, *layout, batch);
 
-    batch.ssbo->resize(batchSize * layout->elementSize);
-    auto ptr = static_cast<uint8_t*>(batch.ssbo->getDataPtr());
-    for (size_t i = 0; i < batchSize; i++) {
-        void* instanceData = ptr + i * layout->elementSize;
-        fillSSBOInstance(*layout, instanceData, batch, i);
+    const size_t elementSize = layout->elementSize;
+    if (elementSize == 0 || batchSize > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) / elementSize) {
+        LOG_E("SSBO arena batch too large for shader '{}': instances={}, elementSize={}", batch.shaderName, batchSize, elementSize);
+        return false;
     }
-    batch.ssbo->update();
+    const uint32_t instanceBytes = static_cast<uint32_t>(batchSize * elementSize);
+    const uint32_t alignment = m_alignment == 0 ? 256 : m_alignment;
+    const uint64_t alignedOffset = ((static_cast<uint64_t>(m_cursor) + alignment - 1) / alignment) * alignment;
+    const uint64_t endOffset = alignedOffset + instanceBytes;
+    if (endOffset > std::numeric_limits<uint32_t>::max()) {
+        LOG_E("SSBO arena overflow for shader '{}': cursor={}, bytes={}", batch.shaderName, m_cursor, instanceBytes);
+        return false;
+    }
+
+    auto* device = currentRenderDevice();
+    if (!device) {
+        LOG_E("SSBO arena unavailable: no render device for shader '{}'", batch.shaderName);
+        return false;
+    }
+    if (!m_staging) {
+        auto* pool = device->getSSBODataRecyclePool();
+        m_staging = pool ? pool->acquire() : std::make_shared<SSBOData>();
+    }
+
+    const uint32_t offset = static_cast<uint32_t>(alignedOffset);
+    const uint32_t required = static_cast<uint32_t>(endOffset);
+    // 只扩不缩：池化 SSBOData 可能保留更大容量，避免逐批 resize 反复收缩/补零。
+    if (m_staging->data.size() < required) {
+        m_staging->data.resize(required);
+    }
+    auto* base = static_cast<uint8_t*>(m_staging->data.data());
+    for (size_t i = 0; i < batchSize; ++i) {
+        fillSSBOInstance(*layout, base + offset + i * elementSize, batch, i);
+    }
+
+    m_cursor = required;
+    batch.ssboUploadEpoch = m_uploadEpoch;
+    batch.ssboArenaOffset = offset;
+    batch.ssboArenaSize = instanceBytes;
+    m_hasData = true;
+    ++m_batchCount;
     return true;
+}
+
+void SSBOManager::submitArena() {
+    if (!m_hasData || !m_staging) {
+        return;
+    }
+    auto* device = currentRenderDevice();
+    if (!device) {
+        return;
+    }
+    m_staging->size = m_cursor;
+    m_maxFrameBytes = std::max<size_t>(m_maxFrameBytes, m_cursor);
+    device->updateSSBOArena(m_staging);
+    m_staging.reset();
+    m_submitted = true;
+    ++m_submissionCount;
+}
+
+void SSBOManager::bindBatch(const RenderBatch& batch) {
+    if (!m_submitted || batch.ssboUploadEpoch != m_uploadEpoch || batch.ssboArenaSize == 0) {
+        return;
+    }
+    if (auto* device = currentRenderDevice()) {
+        device->bindSSBOArenaRange(0, batch.ssboArenaOffset, batch.ssboArenaSize);
+    }
+}
+
+void SSBOManager::endSubmission() {
+    if (m_submitted) {
+        if (auto* device = currentRenderDevice()) {
+            device->endSSBOArenaSubmission();
+        }
+    }
+    m_hasData = false;
+    m_submitted = false;
+    m_cursor = 0;
+    m_staging.reset();
+}
+
+void SSBOManager::releaseResources() {
+    m_staging.reset();
+    m_hasData = false;
+    m_submitted = false;
+    m_cursor = 0;
+    if (!m_deviceResourcesReleased) {
+        m_deviceResourcesReleased = true;
+        if (auto* device = currentRenderDevice()) {
+            device->releaseSSBOArena();
+        }
+    }
+    if (m_submissionCount > 0 || m_batchCount > 0) {
+        LOG_I("SSBO arena summary: maxFrameBytes={} batches={} submissions={} alignment={}", m_maxFrameBytes, m_batchCount, m_submissionCount, m_alignment);
+        m_maxFrameBytes = 0;
+        m_batchCount = 0;
+        m_submissionCount = 0;
+    }
 }
 
 void SSBOManager::validateBatchParamBindings(const std::string& shaderName, const SSBOLayout& layout, const RenderBatch& batch) {

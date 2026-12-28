@@ -27,6 +27,9 @@ void GlobalObject::destroyResources()
     // 回调 post 不再被接收，随解析完成自然丢弃
     GLTFLoader::joinPending();
     BackdropBlurManager::getInstance().destroy();
+    if (m_ssboManager) {
+        m_ssboManager->releaseResources();
+    }
     m_fontManager.reset();
     m_textureManager.reset();
 }

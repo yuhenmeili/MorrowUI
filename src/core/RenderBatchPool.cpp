@@ -3,7 +3,6 @@
 //
 
 #include "RenderBatchPool.h"
-#include "ssbo/ShaderStorageBuffer.h"
 #include "VertexArray.h"
 
 namespace morrow {
@@ -16,7 +15,7 @@ RenderBatch RenderBatchPool::acquire(const std::string& shaderName, bool isSSBOS
     std::string key = makeKey(shaderName, isSSBOShader);
     auto it = m_pool.find(key);
     if (it != m_pool.end() && !it->second.empty()) {
-        // 池中命中：vertexArray/ssbo 均已在首次创建时初始化，直接复用
+        // 池中命中：vertexArray 已在首次创建时初始化，直接复用
         RenderBatch batch = std::move(it->second.back());
         it->second.pop_back();
         return batch;
@@ -26,7 +25,6 @@ RenderBatch RenderBatchPool::acquire(const std::string& shaderName, bool isSSBOS
     batch.shaderName = shaderName;
     batch.isSSBOShader = isSSBOShader;
     batch.vertexArray = std::make_shared<VertexArray>();
-    batch.ssbo = std::make_shared<ShaderStorageBuffer>();
     return batch;
 }
 
@@ -34,12 +32,15 @@ void RenderBatchPool::release(RenderBatch&& batch) {
     if (batch.materials.empty() && batch.meshFilters.empty() && batch.transforms.empty()) {
         return; // 空批次直接丢弃，不缓存
     }
-    // 归还前清空动态数据，保留 vertexArray/ssbo 等可复用资源
+    // 归还前清空动态数据，保留 vertexArray 等可复用资源
     batch.materials.clear();
     batch.meshFilters.clear();
     batch.transforms.clear();
     batch.ssboLayout.reset();
     batch.clipRect = {};
+    batch.ssboUploadEpoch = 0;
+    batch.ssboArenaOffset = 0;
+    batch.ssboArenaSize = 0;
 
     std::string key = makeKey(batch.shaderName, batch.isSSBOShader);
     m_pool[key].emplace_back(std::move(batch));
@@ -53,6 +54,9 @@ void RenderBatchPool::releaseAll(std::vector<RenderBatch>& batches) {
         batch.transforms.clear();
         batch.ssboLayout.reset();
         batch.clipRect = {};
+        batch.ssboUploadEpoch = 0;
+        batch.ssboArenaOffset = 0;
+        batch.ssboArenaSize = 0;
         // 不作废 VertexArray 的网格缓存：缓存按 Mesh 唯一 ID + 内容修订号判定，
         // 池槽位轮换到不同网格组合时 needsMeshUpload 自动识别并重传；组合等价的
         // 批次（显示/隐藏只改变分组时大量存在）可继续跳过 VBO 重建。

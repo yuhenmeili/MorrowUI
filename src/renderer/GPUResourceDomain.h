@@ -31,8 +31,6 @@ public:
 
     void deleteUBO(HwUBO handle);
 
-    void deleteSSBO(HwSSBO handle);
-
     void deleteGPUProgram(HwGPUProgram handle);
 
     void deleteRenderTarget(HwRenderTarget handle);

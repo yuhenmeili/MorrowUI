@@ -19,7 +19,6 @@ class Transform;
 class MeshFilter;
 class Material;
 class Mesh;
-class ShaderStorageBuffer;
 class SSBOLayoutComponent;
 using SSBOLayoutComponentSharedPtr = std::shared_ptr<const SSBOLayoutComponent>;
 
@@ -33,15 +32,17 @@ struct RenderBatch {
     std::vector<std::shared_ptr<MeshFilter>> meshFilters;
     std::vector<std::shared_ptr<Transform>> transforms;
     ClipRect clipRect;
-    std::shared_ptr<ShaderStorageBuffer> ssbo;
     SSBOLayoutComponentSharedPtr ssboLayout;
     // 分段渲染标记（KAWASE_BACKDROP_BLUR_PROPOSAL.md §5.1）：canBatch 保证组内
     // displayLayer 一致，取组首项即可。underlay 批次始终画进 backdrop 段（§8.2）。
     int32_t displayLayer = 0;
     bool isUnderlay = false;
-    // 本批次 SSBO 数据最近一次上传所属的主线程上传纪元（SSBOManager::beginUploadEpoch）。
-    // 同帧重复绘制（backdrop 多区域 + 屏幕路径）只重填一次，后续 draw 仅重新绑定区间。
+    // 本批次实例数据最近一次进入共享实例 arena 的提交纪元（SSBOManager::beginSubmission）。
+    // 同次提交重复绘制（backdrop 多区域 + 屏幕路径）只重绑区间，不重填。
     uint64_t ssboUploadEpoch = 0;
+    // 实例数据在 arena 当前分段内的区间（字节偏移/字节数，offset 按偏移对齐）
+    uint32_t ssboArenaOffset = 0;
+    uint32_t ssboArenaSize = 0;
 };
 
 }
