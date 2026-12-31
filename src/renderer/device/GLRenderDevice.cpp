@@ -25,6 +25,16 @@
 #define MR_COLOR "a_color"
 #define MR_BATCH "a_batch"
 
+// 部分 GLES 头文件只在扩展命名下声明持久映射标志
+// （GL_MAP_PERSISTENT_BIT_EXT / GL_MAP_COHERENT_BIT_EXT），核心命名缺失；
+// 两者数值与桌面 GL 4.4 核心标志一致，这里补齐供共享实例 arena 代码使用。
+#ifndef GL_MAP_PERSISTENT_BIT
+#define GL_MAP_PERSISTENT_BIT 0x0040
+#endif
+#ifndef GL_MAP_COHERENT_BIT
+#define GL_MAP_COHERENT_BIT 0x0080
+#endif
+
 namespace morrow {
 GLRenderDevice::GLRenderDevice(PlatformSharedPtr platform, const RenderDeviceOptions& options) :
     m_platform(platform) {
